@@ -79,6 +79,15 @@ export function categoryName(category: { id: string; name: string }): string {
   return messages().categories[category.id] ?? category.name;
 }
 
+/** A card benefit's name and its note in the active language; the server sends them in English. */
+export function benefitName(benefit: { id: string; name: string }): string {
+  return messages().benefitNames[benefit.id] ?? benefit.name;
+}
+
+export function benefitNote(benefit: { id: string; note: string }): string {
+  return messages().benefitNotes[benefit.id] ?? benefit.note;
+}
+
 /** An error message from the server, translated when it is one the active language knows. */
 export function serverError(message: string): string {
   return messages().errors.server[message] ?? message;

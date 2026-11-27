@@ -125,7 +125,10 @@ def test_enrich_all_classifies_and_keeps_edits_when_a_pending_transaction_posts(
     add_txn(db, card, 184520, "2026-10-21", "AUTOMATIC PAYMENT - THANK YOU")
     pending = add_txn(db, card, -575, "2026-10-26", "BLUE BOTTLE COFFEE", pfc="FOOD_AND_DRINK_COFFEE",
                       pending=True, external_id="p1")  # fmt: skip
-    db.execute("INSERT INTO transaction_overrides VALUES (?, 'dining.other', 'team coffee', '2026-10-26T00:00:00Z')", (pending,))
+    db.execute(
+        "INSERT INTO transaction_overrides (transaction_id, category_id, note, updated_at) VALUES (?, 'dining.other', 'team coffee', '2026-10-26T00:00:00Z')",
+        (pending,),
+    )
     db.execute("UPDATE transactions SET removed_at = '2026-10-28T00:00:00Z' WHERE id = ?", (pending,))
     posted = add_txn(db, card, -575, "2026-10-26", "BLUE BOTTLE COFFEE", pfc="FOOD_AND_DRINK_COFFEE",
                      posted="2026-10-28", pending_external_id="p1")  # fmt: skip
@@ -145,7 +148,10 @@ def test_edits_follow_a_transaction_the_bank_sends_again_under_a_new_id(db: sqli
     card = add_account(db, "Sapphire Preferred", "credit")
     first = add_txn(db, card, -575, "2026-11-10", "BLUE BOTTLE COFFEE", pfc="FOOD_AND_DRINK_COFFEE")
     twin = add_txn(db, card, -575, "2026-11-10", "BLUE BOTTLE COFFEE", pfc="FOOD_AND_DRINK_COFFEE")  # a second cup
-    db.execute("INSERT INTO transaction_overrides VALUES (?, 'dining.other', 'team coffee', '2026-11-10T09:00:00Z')", (first,))
+    db.execute(
+        "INSERT INTO transaction_overrides (transaction_id, category_id, note, updated_at) VALUES (?, 'dining.other', 'team coffee', '2026-11-10T09:00:00Z')",
+        (first,),
+    )
     # The bank withdraws the first and sends it again, a day later and under a new id, in the next sync.
     db.execute("UPDATE transactions SET removed_at = '2026-11-12T06:00:00Z' WHERE id = ?", (first,))
     again = add_txn(db, card, -575, "2026-11-11", "BLUE BOTTLE COFFEE", pfc="FOOD_AND_DRINK_COFFEE")

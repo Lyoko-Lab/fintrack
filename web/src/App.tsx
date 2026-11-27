@@ -7,6 +7,7 @@ import { whenLabel } from "./format";
 import { useI18n } from "./i18n";
 import { AccountsPage } from "./pages/Accounts";
 import { ActivityPage } from "./pages/Activity";
+import { BenefitsPage } from "./pages/Benefits";
 import { InsightsPage } from "./pages/Insights";
 import { OverviewPage } from "./pages/Overview";
 import { RulesPage } from "./pages/Rules";
@@ -14,7 +15,7 @@ import { invalidateLedger } from "./queries";
 import { Link, useRoute, useScrollRestoration, type Route } from "./router";
 import { statusRefetchInterval } from "./syncPolling";
 
-const NAV: Route[] = ["overview", "activity", "insights", "rules", "accounts"];
+const NAV: Route[] = ["overview", "activity", "insights", "benefits", "rules", "accounts"];
 
 export function App() {
   // Reading the language here renders the whole app again when it changes, labels formatted
@@ -74,6 +75,7 @@ export function App() {
         {route === "overview" && <OverviewPage status={status.data} onSelect={setSelected} />}
         {route === "activity" && <ActivityPage onSelect={setSelected} />}
         {route === "insights" && <InsightsPage />}
+        {route === "benefits" && <BenefitsPage />}
         {route === "rules" && <RulesPage />}
         {route === "accounts" && <AccountsPage status={status.data} />}
       </main>

@@ -1,7 +1,8 @@
 // English, the source language. A translation (zh.ts) has the same shape, typed as Messages, so the
 // type check fails until every string is translated. Strings that take values are functions.
-// Category names aren't here: the server sends them in English, and a translation lists its own by id.
-import type { Granularity } from "../api";
+// Category names, and the names and notes of card benefits, aren't here: the server sends them in
+// English, and a translation lists its own by id.
+import type { Cadence, Granularity } from "../api";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -32,6 +33,7 @@ const en = {
     overview: "Overview",
     activity: "Transactions",
     insights: "Insights",
+    benefits: "Benefits",
     rules: "Rules",
     accounts: "Accounts",
   },
@@ -58,6 +60,7 @@ const en = {
     atYesterday: (time: string) => `yesterday at ${time}`,
     at: (day: string, time: string) => `${day} at ${time}`,
     month: (month: number, year: number) => `${monthName(month)} ${year}`, // "October 2026"
+    monthName: (month: number) => monthName(month), // "October"
     monthTick: (month: number, year?: number) => (year ? `${MONTHS[month]} ’${String(year).slice(2)}` : MONTHS[month]),
     year: (year: number) => String(year),
     weekdaysFromMonday: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
@@ -93,6 +96,8 @@ const en = {
     uncategorized: "Uncategorized",
   },
   categories: {} as Record<string, string>,
+  benefitNames: {} as Record<string, string>,
+  benefitNotes: {} as Record<string, string>,
   categorySelect: {
     notCounted: " (not income or spending)",
     all: (group: string) => `${group} (all)`,
@@ -116,6 +121,15 @@ const en = {
     viewAccounts: "View accounts →",
     recent: "Recent transactions",
     viewAll: "View all →",
+    benefits: "Benefits ending soon",
+    benefitsSummary: (left: string | null, n: number) => (left ? `${left} left on ${plural(n, "benefit")}` : plural(n, "benefit")),
+    viewBenefits: "View benefits →",
+    moreBenefits: (n: number) => `${plural(n, "more benefit")} ending soon on the Benefits page.`,
+    benefitEnds: (day: string, days: number) =>
+      days === 0 ? "Ends today" : days === 1 ? "Ends tomorrow" : `Ends ${day}, in ${plural(days, "day")}`,
+    benefitDue: (day: string, days: number) =>
+      days === 0 ? "Activate today" : days === 1 ? "Activate by tomorrow" : `Activate by ${day}, in ${plural(days, "day")}`,
+     markBenefit: (benefit: string, card: string) => `Mark ${benefit} on ${card} as used`,
   },
   forecast: {
     title: "Cash flow forecast",
@@ -347,6 +361,95 @@ const en = {
     countIn: (name: string) => `Count ${name} in totals`,
     excludedNote:
       "Accounts left out of totals don't count toward income, spending, net cash position or the forecast. Their transactions still show.",
+  },
+  benefits: {
+    title: "Card benefits",
+    subtitle:
+      "The credits your cards give back each month, quarter or year: how much of this year's you have used, and what is still there to use.",
+    used: "Used so far",
+    left: "Still to use",
+    missed: "Expired unused",
+    cardSummary: (used: string, left: string) => `${used} used, ${left} still to use`,
+    card: "Card",
+    cardFor: (account: string) => `Which card ${account} is`,
+    recognized: (name: string) => `${name} (recognized)`,
+    choose: "Choose the card…",
+    nothingToTrack: (name: string) => `${name}: nothing to track`,
+    otherCard: "Another card: nothing to track",
+    cardYear: "Card year starts in",
+    cardYearFor: (account: string) => `The month ${account}'s card year starts`,
+    cardYearFromFee: (month: string) => `${month} (from the annual fee)`,
+    cardYearUnknown: "Not known yet",
+    cardYearHint: "Choose the month the card was opened: benefits that renew every card year start then.",
+    excluded: "This card is left out of totals, so it isn't counted above or reminded of on the Overview.",
+    columns: {
+      benefit: "Benefit",
+      renews: "Renews",
+      period: "This period",
+      year: (year: number) => `In ${year}`,
+      actions: "Actions",
+    },
+    cadence: {
+      monthly: "Every month",
+      quarterly: "Every quarter",
+      semiannual: "Twice a year",
+      annual: "Every year",
+      card_year: "Every card year",
+    } satisfies Record<Cadence, string>,
+    enroll: "Enroll first",
+    manual: "Mark it yourself",
+    manualHint: "This one never shows on the statement, so mark it once you have used it.",
+    usedState: "Used",
+    markedUsed: "Marked as used",
+    done: "Done",
+    leftOf: (left: string, total: string) => `${left} left of ${total}`,
+    until: (day: string, days: number) =>
+      days === 0 ? "Ends today" : days === 1 ? "Ends tomorrow" : `Until ${day}, ${plural(days, "day")} left`,
+    doBy: (day: string, days: number) =>
+      days === 0 ? "Activate today" : days === 1 ? "Activate by tomorrow" : `Activate by ${day}, ${plural(days, "day")} left`,
+    notDoneBy: (day: string) => `Not activated by ${day}`,
+    ended: (day: string) => `Ended ${day}`,
+    usedOf: (used: string, total: string) => `${used} of ${total} used`,
+    doneOf: (done: number, total: number) => `${done} of ${total} done`,
+    markUsed: "Mark used",
+    markDone: "Mark done",
+    unmark: "Undo",
+    markFor: (benefit: string, period: string) => `Mark ${benefit} as used for ${period}`,
+    unmarkFor: (benefit: string, period: string) => `Take back the mark on ${benefit} for ${period}`,
+    quarter: (quarter: number, year: number) => `Q${quarter} ${year}`,
+    half: (half: number, year: number) => `${half === 1 ? "January–June" : "July–December"} ${year}`,
+    period: (name: string, status: string) => `${name}: ${status}`,
+    toggleHint: "Click to mark it as used, or to take the mark back.",
+    status: {
+      used: (amount: string) => `${amount} used`,
+      marked: "marked as used",
+      done: "done",
+      partial: (used: string, total: string) => `${used} of ${total} used`,
+      open: (left: string) => `${left} still to use`,
+      toDo: "still to do",
+      upcoming: "not started yet",
+      missed: "expired unused",
+      notDone: "not done",
+      unmarked: "not marked",
+    },
+    credits: (n: number) => `Statement credits found (${n})`,
+    unrecognized: (n: number) => `${plural(n, "credit")} not recognized`,
+    unrecognizedHint:
+      "Money back on this card that looks like a statement credit but matches none of its benefits. Say which benefit it is, and it counts.",
+    countsToward: (name: string) => `Which benefit ${name} counts toward`,
+    chooseBenefit: "Choose a benefit…",
+    notBenefit: "Not a benefit credit",
+    recognizeAgain: "Recognize it automatically",
+    countedOn: (day: string) => `Counted on ${day}, the purchase it paid back`,
+    otherCards: "Other cards",
+    nothingOn: (product: string) => `${product}: no credits to track`,
+    nothingHere: "Nothing to track on this card",
+    unknownCard: "Fintrack doesn't recognize this card. Choose it to track its benefits.",
+    emptyTitle: "No credit cards yet",
+    emptyText: "Once your credit cards are connected, their benefits show here.",
+    footnote: (day: string) =>
+      `Benefit terms as the issuers described them on ${day}. They change, so check your card's own benefits page too. ` +
+      "Credits can take a few days, sometimes weeks, to post; Fintrack counts a credit in the period of the purchase it paid back when it can find that purchase.",
   },
   errors: {
     plaidScript: "Couldn't load Plaid Link. Check your internet connection.",

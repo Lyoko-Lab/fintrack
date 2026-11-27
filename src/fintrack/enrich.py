@@ -235,8 +235,8 @@ def pair_transfers(
 
 # A pending transaction is replaced by a new posted one; keep whatever the user set on it.
 _CARRY_OVER_EDITS = """
-INSERT INTO transaction_overrides (transaction_id, category_id, note, updated_at)
-SELECT posted.id, o.category_id, o.note, o.updated_at
+INSERT INTO transaction_overrides (transaction_id, category_id, note, benefit_id, updated_at)
+SELECT posted.id, o.category_id, o.note, o.benefit_id, o.updated_at
 FROM transactions posted
 JOIN transactions pending ON pending.external_id = posted.pending_external_id
 JOIN transaction_overrides o ON o.transaction_id = pending.id

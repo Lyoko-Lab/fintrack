@@ -51,11 +51,15 @@ export interface Account {
   limit_cents: number | null;
   balance_as_of: string | null;
   institution_name: string | null;
+  card_product: string | null; // the card the user chose; "none": nothing to track; null: recognized from its names
+  card_year_month: number | null; // 1-12, when the card year starts; null: from the annual fee
 }
 
 export interface AccountEdit {
   nickname?: string | null; // null: back to the bank's name
   excluded?: boolean;
+  card_product?: string | null;
+  card_year_month?: number | null;
 }
 
 export interface Comparison {
@@ -255,6 +259,111 @@ export interface Category {
 export interface TransactionEdit {
   category_id?: string | null;
   note?: string | null;
+  benefit_id?: string | null; // the benefit a credit pays back; "none": no benefit; null: recognize it again
+}
+
+export type Cadence = "monthly" | "quarterly" | "semiannual" | "annual" | "card_year";
+export type PeriodStatus = "used" | "open" | "upcoming" | "partial" | "missed";
+
+/** One period of a benefit: a month, a quarter, half a year, a year or a card year. Amounts are positive. */
+export interface BenefitPeriod {
+  start: string;
+  end: string;
+  deadline: string; // the end, or the day by which something has to be done
+  cents: number | null; // null: something to do rather than money back
+  used_cents: number | null;
+  found_cents: number; // the statement credits found for it, before the cap
+  marked: boolean; // the user marked it used
+  status: PeriodStatus;
+}
+
+export interface CardBenefit {
+  id: string; // "<product>.<benefit>"
+  name: string;
+  note: string;
+  cadence: Cadence;
+  tracking: "statement" | "manual"; // manual: never on the statement, so the user marks it
+  enroll: boolean;
+  ends: string | null;
+  periods: BenefitPeriod[]; // this year's, or the current card year
+  current: BenefitPeriod | null; // the one today is in
+  value_cents: number;
+  used_cents: number;
+  left_cents: number; // what the current and coming periods still hold
+  missed_cents: number; // what ended unused, as far as the statement shows
+}
+
+export interface BenefitTotals {
+  value_cents: number;
+  used_cents: number;
+  left_cents: number;
+  missed_cents: number;
+}
+
+export interface CardIdentity {
+  account_id: number;
+  account_name: string;
+  account_mask: string | null;
+  institution_name: string | null;
+  excluded: number;
+  product_id: string | null;
+  product_name: string | null;
+  card_product: string | null; // the user's choice, as on Account
+  detected_product_id: string | null; // what the card's names show
+}
+
+export interface BenefitCredit {
+  id: number;
+  date: string;
+  amount_cents: number;
+  name: string | null;
+}
+
+export interface CardBenefits extends CardIdentity {
+  card_year: { month: number; source: "setting" | "annual_fee" | "assumed"; start: string; end: string } | null;
+  benefits: CardBenefit[];
+  credits: (BenefitCredit & { benefit_id: string; counted_on: string; assigned: boolean })[];
+  unrecognized: BenefitCredit[]; // money back that looks like a statement credit but matched no benefit
+  totals: BenefitTotals;
+}
+
+export interface EndingBenefit {
+  account_id: number;
+  account_name: string;
+  account_mask: string | null;
+  product_name: string;
+  benefit_id: string;
+  name: string;
+  tracking: "statement" | "manual";
+  period_start: string;
+  deadline: string;
+  days_left: number;
+  left_cents: number | null; // null: something to do
+}
+
+export interface CardProductOption {
+  id: string;
+  issuer: string;
+  name: string;
+  benefits: number;
+}
+
+export interface Benefits {
+  today: string;
+  year: number;
+  as_of: string; // the date the benefit terms were last checked
+  products: CardProductOption[];
+  cards: CardBenefits[];
+  untracked: CardIdentity[]; // cards with no product, or one with nothing to track
+  totals: BenefitTotals; // cards left out of totals aside
+  ending: EndingBenefit[]; // soonest first
+}
+
+export interface BenefitMark {
+  account_id: number;
+  benefit_id: string;
+  period_start: string;
+  used: boolean;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -292,6 +401,8 @@ export const api = {
   activity: (filters: ActivityFilters, cursor: Cursor | null, limit = 50) =>
     request<ActivityPage>(`/api/activity${query({ ...filters, ...cursor, limit })}`),
   editTransaction: (id: number, changes: TransactionEdit) => patch<LedgerRow>(`/api/transactions/${id}`, changes),
+  benefits: () => request<Benefits>("/api/benefits"),
+  markBenefit: (mark: BenefitMark) => post<null>("/api/benefits/marks", mark),
   rules: () => request<Rule[]>("/api/rules"),
   saveRule: (rule: RuleCondition & { category_id: string }) => post<Rule>("/api/rules", rule),
   editRule: (id: number, changes: RuleChanges) => patch<Rule>(`/api/rules/${id}`, changes),

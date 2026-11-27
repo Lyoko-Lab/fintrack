@@ -10,9 +10,10 @@ A personal finance system: every day it syncs all transactions from BOA, Chase a
 
 | Feature | What it does |
 |---|---|
-| **Overview** | Home page: three headline tiles, Income MTD, Spending MTD and Net Cash Position (each compared with the same point last month), then the cash flow forecast, the credit card payment calendar and recent transactions |
+| **Overview** | Home page: three headline tiles, Income MTD, Spending MTD and Net Cash Position (each compared with the same point last month), then the cash flow forecast, the credit card payment calendar, the card benefits ending soon and recent transactions |
 | **Transactions** | The 7 accounts' transactions in one feed by date (called Activity in the code, at `/activity`); transfers are listed with a ⇄ mark but don't count as income or spending |
 | **Insights** | Cash flow trends, where the money goes, comparisons with earlier periods and what drove the change, by day, week, month or year |
+| **Benefits** | Each credit card's statement credits and perks: how much of this year's is used, what is left and until when, and what expired unused (see section 6) |
 | **Ask Fintrack** | Conversational analysis of all transactions with Claude |
 | **Accounts** | Balances, credit limits, each card's statement and due date, connection status, renewing consent; renaming an account, and leaving one out of totals |
 | **Rules** | Category rules; changing a category by hand can make one in a click |
@@ -74,7 +75,7 @@ Plaid API
 |---|---|---|
 | Raw | `raw_events` | Every API response as received, append-only |
 | Ledger | `items` `accounts` `transactions` `balance_snapshots` `card_statements` `sync_runs` | The cleaned-up, unified ledger. `card_statements` is a history: a row for each distinct report the bank gives about a card, the latest per card in `v_card_statements` |
-| Enrichment | `categories` `transaction_enrichment` `transaction_overrides` `account_settings` | Automatic categories are recomputed in full after every sync. What the user decided (edits to transactions, an account's nickname, leaving it out of totals) is kept apart, and a sync never overwrites it; `v_accounts` applies the account settings, and every total skips an excluded account |
+| Enrichment | `categories` `transaction_enrichment` `transaction_overrides` `account_settings` `benefit_marks` | Automatic categories are recomputed in full after every sync. What the user decided (edits to transactions, an account's nickname, leaving it out of totals, which card a credit card is, benefit periods marked used) is kept apart, and a sync never overwrites it; `v_accounts` applies the account settings, and every total skips an excluded account |
 | Views | `v_ledger` | Overview, Transactions, Insights, the forecast and Ask all read only this view, so every page counts the same way. Views are code: `views.sql` creates them afresh whenever the database is opened, and migrations only hold tables and data |
 
 Conventions:
@@ -132,6 +133,16 @@ Plaid's categories are only a hint. In Sandbox, `Sweetgreen inc payroll ppd id` 
 - **Breakdowns** are by category group, expand to subcategories, and have a share column. Clicking a category opens Transactions filtered to that category and the period's dates.
 - **The spending donut** shows proportions at a glance: this period's 5 biggest category groups get slices of their own, and the rest share one gray slice. The past year's 5 biggest groups each have a fixed color, which stays the same from period to period; a group new to this period's top 5 borrows a color left free. Slices go round in color order, an order whose neighbouring colors stay distinct for color-blind readers. Shares are of spending before refunds and reimbursements; a group that got back more than it spent in the period has no slice, and a note below the chart says so.
 - **What drove the change** lists both the groups that went up most and those that went down most, since a small net change can hide big swings in a few categories.
+
+### Card benefits (`benefits.py`, `benefit_catalog.py`)
+
+- **The catalog is code**: each card Fintrack knows, with its benefits: an amount per period, how often it renews (every month, quarter, half year or calendar year, or every card year from the account anniversary), whether it comes back as a statement credit or never reaches the statement (Uber Cash, DoorDash and Lyft promos), whether it needs enrolling, and when it started or ended (the Platinum Card's Saks credit ended on June 30, 2026). It covers American Express Platinum, Gold, Green, Blue Cash Preferred and Blue Cash Everyday; Chase Sapphire Reserve, Sapphire Preferred, Freedom Flex, Freedom and Freedom Unlimited; Bank of America Premium Rewards, Premium Rewards Elite, Customized Cash, Unlimited Cash and Travel Rewards. Issuers change their benefits, so the catalog is dated (November 26, 2026) and kept up to date by hand. Co-branded and business cards aren't in it yet.
+- **Which card**: a credit card is recognized from its bank and its names (the official name, the name and the user's nickname); business and co-branded cards with the same word in their name are left out. On the Benefits page the user can choose the card instead, or say it has nothing to track. The choice is an account setting (`account_settings.card_product`).
+- **Periods**: each benefit's periods in this calendar year. A card-year benefit has the card year today is in, starting in the month the user set, else the month of the latest annual fee on the card in the past 400 days, else January, and then the page asks for the month.
+- **Statement credits**: money into the card that isn't a payment counts toward the first of the card's benefits whose pattern it matches. No issuer publishes how its credits read on a statement, so a pattern is the brand next to the word "credit", which leaves out a refund from the same store. A credit can post days or weeks after the purchase it pays back: when the benefit names its merchants, a credit counts in the period of the latest purchase from them on the card in the 90 days before it that no earlier credit has claimed. A September purchase paid back in October counts in the third quarter.
+- **Used, left and missed**: a period's used amount is its credits, up to the benefit's amount. A period the user marked used counts in full (`benefit_marks`): that is how benefits that never reach the statement are tracked, and things to do, such as activating Freedom Flex's quarterly categories by the 14th of the quarter's last month. What is left is what the current and coming periods still hold. What is missed is what periods that are over didn't use, counted only for statement credits: an Uber Cash month nobody marked may well have been used.
+- **Corrections**: money back that looks like a statement credit (it says credit, or it is filed under Cashback & credits) but matches no benefit is listed under the card, and the user says which benefit it is, or that it isn't one; a recognized credit can be moved the same way. That is an edit to the transaction (`transaction_overrides.benefit_id`), so it stays with the transaction when it posts or is sent again.
+- **Reminders**: the Overview lists what is left of benefits whose period ends soon: in the last 7 days of a month, the last 21 of a quarter, and the last 45 of a half year, a year or a card year; something to do, as long before its deadline. A card left out of totals is left out of the reminders and the page's totals.
 
 ## 7. Claude categories and Ask Fintrack (Phase 3)
 
@@ -193,4 +204,5 @@ The database isn't encrypted separately; it relies on macOS FileVault full-disk 
 - [x] English as the source language (2026-11-01): the web app comes with a Chinese translation; the command line, logs and API are in English; the docs come in both languages
 - [x] Releases (2026-11-07): version tags publish a GitHub release through CI, and `fintrack update` installs the latest stable release, a given one, or the development version
 - [x] Cash flow forecast (2026-11-14): net cash position and the cash in the bank two months ahead, from recurring income and bills, everyday spending and card statements
-- [ ] Later: subscriptions and recurring charges, unusual transaction alerts, budgets, investment accounts
+- [x] Card benefits (2026-11-26): a catalog of the benefits of 15 American Express, Chase and Bank of America cards, statement credits recognized and counted per period, benefits marked used by hand, the Benefits page and reminders on the Overview
+- [ ] Later: subscriptions and recurring charges, unusual transaction alerts, budgets, investment accounts, benefits of co-branded and business cards and benefits the user adds

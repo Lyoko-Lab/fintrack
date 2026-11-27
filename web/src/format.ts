@@ -49,6 +49,17 @@ export function shortDay(iso: string): string {
   return messages().dates.day(day.getMonth(), day.getDate());
 }
 
+/** "Oct 28, 2026", with the year whatever it is. */
+export function fullDay(iso: string): string {
+  const day = parseDay(iso);
+  return messages().dates.day(day.getMonth(), day.getDate(), day.getFullYear());
+}
+
+/** Whole days from one calendar date to another: 0 for the same day, negative once it has passed. */
+export function daysUntil(from: string, to: string): number {
+  return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86_400_000);
+}
+
 /** "Tue, Oct 28", or "Sat, Dec 27, 2025" in another year. */
 function weekdayName(day: Date): string {
   const words = messages().dates;

@@ -15,7 +15,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import account_settings, forecast, insights, items, reports, rules, sync
+from . import account_settings, benefits, forecast, insights, items, reports, rules, sync
 from .config import Settings
 from .db import connect, open_db
 from .edits import InvalidEdit, UnknownTransaction, edit_transaction
@@ -47,12 +47,22 @@ class TransactionEdit(BaseModel):
     # Only the fields sent are changed; sending null reverts that field.
     category_id: str | None = None
     note: str | None = None
+    benefit_id: str | None = None  # the benefit a credit pays back; "none" for none; null: recognize it
 
 
 class AccountEdit(BaseModel):
     # Only the fields sent are changed; a null nickname goes back to the bank's name.
     nickname: str | None = None
     excluded: bool | None = None
+    card_product: str | None = None  # "none" for a card with no benefits to track; null: recognize it
+    card_year_month: int | None = None  # null: date the card year by its annual fee
+
+
+class BenefitMark(BaseModel):
+    account_id: int
+    benefit_id: str
+    period_start: date
+    used: bool
 
 
 class RuleCondition(BaseModel):
@@ -130,6 +140,8 @@ def create_app(
     app.add_exception_handler(rules.InvalidRule, error(422))
     app.add_exception_handler(account_settings.UnknownAccount, error(404))
     app.add_exception_handler(account_settings.InvalidSetting, error(422))
+    app.add_exception_handler(benefits.UnknownCard, error(404))
+    app.add_exception_handler(benefits.InvalidBenefit, error(422))
 
     @app.exception_handler(items.UnknownItem)
     async def unknown_item(request: Request, exc: items.UnknownItem) -> JSONResponse:
@@ -228,6 +240,15 @@ def create_app(
     @app.get("/api/card-payments")
     def get_card_payments(db: Db) -> list[dict[str, Any]]:
         return reports.card_payments(db, date.today())
+
+    @app.get("/api/benefits")
+    def get_benefits(db: Db) -> dict[str, Any]:
+        return benefits.report(db, date.today())
+
+    @app.post("/api/benefits/marks", status_code=204)
+    def mark_benefit(body: BenefitMark, db: Db) -> Response:
+        benefits.mark(db, body.account_id, body.benefit_id, body.period_start, body.used)
+        return Response(status_code=204)
 
     @app.get("/api/activity")
     def get_activity(

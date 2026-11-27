@@ -1,0 +1,416 @@
+"""Card benefits: what each credit card gives back, and how much of it is used.
+
+A credit card is matched to a product in benefit_catalog.py: the one the user chose
+(account_settings.card_product), else the one its names show. For each of the product's benefits,
+the periods of this calendar year are laid out (for a benefit that renews on the account
+anniversary, the current card year), and a period's used amount is the statement credits found
+for it, up to the benefit's amount. A period the user marked used (benefit_marks) counts in full:
+that is how credits that never reach the statement, and things to do, are tracked.
+
+A statement credit is a benefit's when the user said so (transaction_overrides.benefit_id), else
+when it is money into the card, not a payment, that reads like the benefit's credit; the first of
+the product's benefits that matches wins. Credits can post days or weeks after the purchase they
+pay back, so for a benefit that names its merchants, a credit counts in the period of the latest
+such purchase on the card in the 90 days before it that no earlier credit has claimed.
+
+The card year is the month the user set, else the month of the latest annual fee on the card;
+failing both it is assumed to start in January, and the page asks for it.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any
+
+from .benefit_catalog import AS_OF, BY_ID, CATALOG, NONE, Benefit, CardProduct, detect_product
+from .db import transaction, utcnow
+
+ATTRIBUTION_DAYS = 90
+ANNUAL_FEE = re.compile(r"\bannual\b.*\bfee\b|\bmembership\W+fee\b", re.I)
+ANNUAL_FEE_DAYS = 400
+# A reminder on the Overview starts this many days before a period ends: about the last quarter
+# of a month or a quarter, and six weeks ahead for the longer periods.
+REMIND_DAYS = {"monthly": 7, "quarterly": 21, "semiannual": 45, "annual": 45, "card_year": 45}
+MONTHS = {"monthly": 1, "quarterly": 3, "semiannual": 6, "annual": 12, "card_year": 12}
+# A credit the matching didn't place, listed so the user can say whose it is: money back that the
+# bank calls a credit, or that landed in Cashback & credits. Refunds of purchases stay out.
+_LOOKS_LIKE_CREDIT = re.compile(r"\bcredits?\b|\bstatement\b|\breimburse", re.I)
+
+
+class InvalidBenefit(ValueError):
+    pass
+
+
+class UnknownCard(LookupError):
+    pass
+
+
+@dataclass(frozen=True)
+class Period:
+    start: date
+    end: date
+    deadline: date  # the end, or the day by which something has to be done
+    cents: int | None
+
+
+@dataclass(frozen=True)
+class Txn:
+    id: int
+    day: date
+    cents: int
+    text: str
+    name: str | None
+    flow_type: str | None
+    category_id: str | None
+    benefit_id: str | None  # the user's say: a benefit, NONE, or None for automatic
+
+
+@dataclass(frozen=True)
+class Credit:
+    txn: Txn
+    benefit: Benefit
+    day: date  # the day it counts on: the purchase it pays back, else its own
+    assigned: bool
+
+
+def _add_months(first: date, months: int) -> date:
+    years, month = divmod(first.month - 1 + months, 12)
+    return date(first.year + years, month + 1, 1)
+
+
+def amount(benefit: Benefit, start: date) -> int | None:
+    """The benefit's amount for the period starting on `start`."""
+    if benefit.cents is None:
+        return None
+    cents = benefit.cents
+    for since, changed in benefit.changes:
+        if start >= since:
+            cents = changed
+    if benefit.cadence == "monthly":
+        cents = dict(benefit.month_cents).get(start.month, cents)
+    return cents
+
+
+def periods(benefit: Benefit, today: date, card_year_month: int = 1) -> list[Period]:
+    """This year's periods of a benefit (the card year it is in, for a card-year benefit), in order."""
+    months = MONTHS[benefit.cadence]
+    if benefit.cadence == "card_year":
+        start = date(today.year, card_year_month, 1)
+        starts = [start if start <= today else date(today.year - 1, card_year_month, 1)]
+    else:
+        starts = [date(today.year, month, 1) for month in range(1, 13, months)]
+    result = []
+    for start in starts:
+        end = _add_months(start, months) - timedelta(days=1)
+        if (benefit.starts and end < benefit.starts) or (benefit.ends and start > benefit.ends):
+            continue
+        deadline = end.replace(day=min(benefit.due_day, end.day)) if benefit.due_day else end
+        result.append(Period(start, end, deadline, amount(benefit, start)))
+    return result
+
+
+def product_of(account: sqlite3.Row | dict[str, Any]) -> tuple[CardProduct | None, CardProduct | None]:
+    """The card's product (None for a card with nothing to track) and the product its names show."""
+    detected = detect_product(account["institution_name"], [account["official_name"], account["bank_name"], account["nickname"]])
+    setting = account["card_product"]
+    if setting == NONE:
+        return None, detected
+    return BY_ID.get(setting, detected), detected
+
+
+def match_credits(product: CardProduct, txns: list[Txn]) -> tuple[list[Credit], list[Txn]]:
+    """Which benefit each credit on the card pays back, and on which day it counts; and the credits left over.
+
+    `txns` are the card's transactions in date order.
+    """
+    benefits = {benefit.id: benefit for benefit in product.benefits if benefit.tracking == "statement"}
+    purchases = [t for t in reversed(txns) if t.cents < 0 and t.flow_type != "transfer"]  # latest first
+    claimed: set[int] = set()
+    credits, others = [], []
+    for t in txns:
+        if t.cents <= 0 or t.flow_type == "transfer" or t.benefit_id == NONE:
+            continue
+        assigned = t.benefit_id in benefits
+        benefit = (
+            benefits[t.benefit_id]
+            if assigned
+            else next((b for b in benefits.values() if b.credit and b.credit.search(t.text)), None)
+        )
+        if benefit is None:
+            others.append(t)
+            continue
+        day = t.day
+        if benefit.merchants:
+            earliest = t.day - timedelta(days=ATTRIBUTION_DAYS)
+            paid_back = next(
+                (p for p in purchases
+                 if earliest <= p.day <= t.day and p.id not in claimed and benefit.merchants.search(p.text)),
+                None,
+            )  # fmt: skip
+            if paid_back is not None:
+                claimed.add(paid_back.id)
+                day = paid_back.day
+        credits.append(Credit(t, benefit, day, assigned))
+    return credits, others
+
+
+def card_year_month(account: sqlite3.Row | dict[str, Any], txns: list[Txn], today: date) -> tuple[int, str]:
+    """The month the card year starts, and where that came from: setting, annual_fee or assumed."""
+    if account["card_year_month"]:
+        return account["card_year_month"], "setting"
+    since = today - timedelta(days=ANNUAL_FEE_DAYS)
+    fees = [t for t in txns if t.cents < 0 and t.day >= since and ANNUAL_FEE.search(t.text)]
+    if fees:
+        return fees[-1].day.month, "annual_fee"
+    return 1, "assumed"
+
+
+def _status(period: Period, used: int | None, marked: bool, today: date) -> str:
+    """used, open (the period running now), upcoming, partial or missed (one that is over)."""
+    full = marked if period.cents is None else used is not None and used >= period.cents
+    if full:
+        return "used"
+    if period.start > today:
+        return "upcoming"
+    if period.deadline >= today:
+        return "open"
+    return "partial" if used else "missed"
+
+
+def _benefit(account_id: int, benefit: Benefit, spans: list[Period], credits: list[Credit],
+             marks: set[tuple[int, str, str]], today: date) -> dict[str, Any]:  # fmt: skip
+    rows = []
+    for period in spans:
+        found = sum(c.txn.cents for c in credits if c.benefit is benefit and period.start <= c.day <= period.end)
+        marked = (account_id, benefit.id, period.start.isoformat()) in marks
+        used = None if period.cents is None else period.cents if marked else min(found, period.cents)
+        rows.append(
+            {
+                "start": period.start.isoformat(),
+                "end": period.end.isoformat(),
+                "deadline": period.deadline.isoformat(),
+                "cents": period.cents,
+                "used_cents": used,
+                "found_cents": found,
+                "marked": marked,
+                "status": _status(period, used, marked, today),
+            }
+        )
+    left = [row for row in rows if row["status"] in ("open", "upcoming") and row["cents"] is not None]
+    over = [row for row in rows if row["status"] in ("partial", "missed") and row["cents"] is not None]
+    current = next((row for row in rows if row["start"] <= today.isoformat() <= row["end"]), None)
+    return {
+        "id": benefit.id,
+        "name": benefit.name,
+        "note": benefit.note,
+        "cadence": benefit.cadence,
+        "tracking": benefit.tracking,
+        "enroll": benefit.enroll,
+        "ends": benefit.ends.isoformat() if benefit.ends else None,
+        "periods": rows,
+        "current": current,
+        "value_cents": sum(row["cents"] or 0 for row in rows),
+        "used_cents": sum(row["used_cents"] or 0 for row in rows),
+        "left_cents": sum(row["cents"] - row["used_cents"] for row in left),
+        # Only what the statement shows can be called missed; an unmarked Uber Cash month may well have been used.
+        "missed_cents": sum(row["cents"] - row["used_cents"] for row in over) if benefit.tracking == "statement" else 0,
+    }
+
+
+def _txn_row(t: Txn) -> dict[str, Any]:
+    return {"id": t.id, "date": t.day.isoformat(), "amount_cents": t.cents, "name": t.name}
+
+
+def _card(account: sqlite3.Row, product: CardProduct, detected: CardProduct | None, txns: list[Txn],
+          marks: set[tuple[int, str, str]], today: date) -> dict[str, Any]:  # fmt: skip
+    card_year = None
+    month = 1
+    if any(benefit.cadence == "card_year" for benefit in product.benefits):
+        month, source = card_year_month(account, txns, today)
+        start = date(today.year, month, 1)
+        start = start if start <= today else date(today.year - 1, month, 1)
+        card_year = {"month": month, "source": source, "start": start.isoformat(),
+                     "end": (_add_months(start, 12) - timedelta(days=1)).isoformat()}  # fmt: skip
+    spans = {benefit.id: periods(benefit, today, month) for benefit in product.benefits}
+    credits, others = match_credits(product, txns)
+    benefits = [
+        _benefit(account["id"], benefit, spans[benefit.id], credits, marks, today)
+        for benefit in product.benefits
+        if spans[benefit.id]
+    ]
+    shown = {(b["id"], p["start"], p["end"]) for b in benefits for p in b["periods"]}
+    counted = [
+        c for c in credits
+        if any(c.benefit.id == benefit and start <= c.day.isoformat() <= end for benefit, start, end in shown)
+    ]  # fmt: skip
+    view_start = min((p["start"] for b in benefits for p in b["periods"]), default=today.isoformat())
+    unrecognized = [
+        t for t in others
+        if t.day.isoformat() >= view_start and (t.category_id == "other.credits" or _LOOKS_LIKE_CREDIT.search(t.text))
+    ]  # fmt: skip
+    return {
+        **_account(account, product, detected),
+        "card_year": card_year,
+        "benefits": benefits,
+        "credits": [
+            {**_txn_row(c.txn), "benefit_id": c.benefit.id, "counted_on": c.day.isoformat(), "assigned": c.assigned}
+            for c in sorted(counted, key=lambda c: (c.txn.day, c.txn.id), reverse=True)
+        ],
+        "unrecognized": [_txn_row(t) for t in sorted(unrecognized, key=lambda t: (t.day, t.id), reverse=True)],
+        "totals": _totals(benefits),
+    }
+
+
+def _account(account: sqlite3.Row, product: CardProduct | None, detected: CardProduct | None) -> dict[str, Any]:
+    return {
+        "account_id": account["id"],
+        "account_name": account["name"],
+        "account_mask": account["mask"],
+        "institution_name": account["institution_name"],
+        "excluded": account["excluded"],
+        "product_id": product.id if product else None,
+        "product_name": product.name if product else None,
+        "card_product": account["card_product"],  # what the user chose: a product id, NONE, or None to recognize it
+        "detected_product_id": detected.id if detected else None,
+    }
+
+
+def _totals(benefits: list[dict[str, Any]]) -> dict[str, int]:
+    return {key: sum(b[key] for b in benefits) for key in ("value_cents", "used_cents", "left_cents", "missed_cents")}
+
+
+_CARDS = """
+SELECT id, item_id, name, bank_name, nickname, official_name, mask, institution_name, excluded,
+       card_product, card_year_month
+FROM v_accounts WHERE type = 'credit'
+"""
+
+
+def _transactions(conn: sqlite3.Connection, since: date) -> dict[int, list[Txn]]:
+    rows = conn.execute(
+        """
+        SELECT l.id, l.account_id, l.transaction_date, l.amount_cents, l.display_name, l.flow_type, l.category_id,
+               COALESCE(l.original_description, '') || ' ' || COALESCE(l.description, '') || ' '
+                   || COALESCE(l.merchant_name, '') AS text,
+               o.benefit_id
+        FROM v_ledger l
+        LEFT JOIN transaction_overrides o ON o.transaction_id = l.id
+        WHERE l.account_type = 'credit' AND l.transaction_date >= ?
+        ORDER BY l.transaction_date, l.id
+        """,
+        (since.isoformat(),),
+    )
+    by_account: dict[int, list[Txn]] = {}
+    for row in rows:
+        by_account.setdefault(row["account_id"], []).append(
+            Txn(row["id"], date.fromisoformat(row["transaction_date"]), row["amount_cents"], row["text"],
+                row["display_name"], row["flow_type"], row["category_id"], row["benefit_id"])  # fmt: skip
+        )
+    return by_account
+
+
+def report(conn: sqlite3.Connection, today: date) -> dict[str, Any]:
+    """Every credit card's benefits this year, what is left of them, and what ends soon."""
+    # Back far enough for a card year that began last year, the purchases its first credits pay
+    # back, and the annual fee that dates it.
+    since = min(date(today.year, 1, 1), today - timedelta(days=366)) - timedelta(days=ATTRIBUTION_DAYS)
+    txns = _transactions(conn, since)
+    marks = {tuple(row) for row in conn.execute("SELECT account_id, benefit_id, period_start FROM benefit_marks")}
+    cards, untracked = [], []
+    for account in conn.execute(_CARDS + "ORDER BY item_id, bank_name, id"):
+        product, detected = product_of(account)
+        if product is None or not product.benefits:
+            untracked.append(_account(account, product, detected))
+        else:
+            cards.append(_card(account, product, detected, txns.get(account["id"], []), marks, today))
+    counted = [card for card in cards if not card["excluded"]]
+    return {
+        "today": today.isoformat(),
+        "year": today.year,
+        "as_of": AS_OF.isoformat(),
+        "products": [
+            {"id": product.id, "issuer": product.issuer, "name": product.name, "benefits": len(product.benefits)}
+            for product in CATALOG
+        ],
+        "cards": cards,
+        "untracked": untracked,
+        "totals": _totals([card["totals"] for card in counted]),
+        "ending": ending(counted, today),
+    }
+
+
+def ending(cards: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """What is left of benefits whose period ends soon, soonest first: what the Overview reminds of."""
+    soon = []
+    for card in cards:
+        for benefit in card["benefits"]:
+            current = benefit["current"]
+            if current is None or current["status"] != "open":
+                continue
+            days_left = (date.fromisoformat(current["deadline"]) - today).days
+            if days_left > REMIND_DAYS[benefit["cadence"]]:
+                continue
+            soon.append(
+                {
+                    "account_id": card["account_id"],
+                    "account_name": card["account_name"],
+                    "account_mask": card["account_mask"],
+                    "product_name": card["product_name"],
+                    "benefit_id": benefit["id"],
+                    "name": benefit["name"],
+                    "tracking": benefit["tracking"],
+                    "period_start": current["start"],
+                    "deadline": current["deadline"],
+                    "days_left": days_left,
+                    "left_cents": None if current["cents"] is None else current["cents"] - current["used_cents"],
+                }
+            )
+    return sorted(soon, key=lambda item: (item["deadline"], -(item["left_cents"] or 0), item["account_id"], item["benefit_id"]))
+
+
+def _card_account(conn: sqlite3.Connection, account_id: int) -> sqlite3.Row:
+    account = conn.execute(_CARDS + "AND id = ?", (account_id,)).fetchone()
+    if account is None:
+        raise UnknownCard(account_id)
+    return account
+
+
+def mark(conn: sqlite3.Connection, account_id: int, benefit_id: str, period_start: date, used: bool) -> None:
+    """Mark a period of one of a card's benefits as used, or take the mark back."""
+    with transaction(conn):
+        product, _ = product_of(_card_account(conn, account_id))
+        if product is None or benefit_id not in {benefit.id for benefit in product.benefits}:
+            raise InvalidBenefit("This card doesn't have that benefit")
+        if period_start.day != 1:
+            raise InvalidBenefit("A benefit's period starts on the first of a month")
+        if used:
+            conn.execute(
+                "INSERT INTO benefit_marks (account_id, benefit_id, period_start, created_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT DO NOTHING",
+                (account_id, benefit_id, period_start.isoformat(), utcnow()),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM benefit_marks WHERE account_id = ? AND benefit_id = ? AND period_start = ?",
+                (account_id, benefit_id, period_start.isoformat()),
+            )
+
+
+def check_assignment(conn: sqlite3.Connection, transaction_id: int, benefit_id: str | None) -> None:
+    """Refuse to count a transaction toward a benefit its card doesn't have, or one that isn't a credit."""
+    if benefit_id is None:
+        return
+    row = conn.execute("SELECT account_id, account_type, amount_cents FROM v_ledger WHERE id = ?", (transaction_id,)).fetchone()
+    if row is None:
+        return  # the caller reports the unknown transaction
+    if row["account_type"] != "credit" or row["amount_cents"] <= 0:
+        raise InvalidBenefit("Only money back on a credit card can count toward a benefit")
+    if benefit_id == NONE:
+        return
+    product, _ = product_of(_card_account(conn, row["account_id"]))
+    statement = {benefit.id for benefit in product.benefits if benefit.tracking == "statement"} if product else set()
+    if benefit_id not in statement:
+        raise InvalidBenefit("This card doesn't have that benefit")

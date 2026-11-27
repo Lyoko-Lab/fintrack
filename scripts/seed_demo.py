@@ -53,6 +53,25 @@ CARD_PAYMENT = {
 DUE_DAY = {"rewards": 22, "dining": 15, "travel": 15, "grocery": 15, "online": 5, "spare": 5}
 PAID_EARLY = {"spare"}
 CREDIT_LIMIT = {"rewards": 1_000_000, "dining": 800_000, "travel": 1_500_000, "grocery": 600_000, "online": 1_200_000, "spare": 300_000}
+# Which card each made-up card is, for its benefits: these banks aren't issuers Fintrack recognizes,
+# so the cards are chosen as a user would on the Benefits page. The grocery card is left unrecognized.
+CARD_PRODUCTS = {
+    "online": "amex_platinum",
+    "spare": "amex_gold",
+    "travel": "chase_sapphire_reserve",
+    "dining": "chase_freedom_flex",
+    "rewards": "boa_premium_rewards",
+}
+# Benefits marked used by hand in this year's past periods, but for the ones starting in the months
+# listed: credits that never reach a statement (Uber Cash, DoorDash, Lyft), and Freedom Flex's
+# quarterly activation. (card, benefit) → (months between periods, months left unmarked)
+MARKED = {
+    ("online", "amex_platinum.uber_cash"): (1, (3, 7)),
+    ("spare", "amex_gold.uber_cash"): (1, (5,)),
+    ("travel", "chase_sapphire_reserve.doordash"): (1, (2, 6)),
+    ("travel", "chase_sapphire_reserve.lyft"): (1, (4, 5, 6)),
+    ("dining", "chase_freedom_flex.categories"): (3, (4,)),
+}
 
 Row = tuple[str, int, date, str, str | None, str | None]
 # account key, statement date, amount owed, minimum payment, due date, last payment (cents, date)
@@ -136,6 +155,47 @@ def generate(today: date, rng: random.Random) -> tuple[list[Row], list[Statement
             add("travel", -rng.randint(28_000, 72_000), day - timedelta(days=21), "UNITED AIRLINES 0162", "United Airlines", "TRAVEL_FLIGHTS")
             add("travel", -rng.randint(45_000, 140_000), day + timedelta(days=4), "HARBORVIEW HOTEL", "Harborview Hotel", "TRAVEL_LODGING")
         day += timedelta(days=1)
+
+    # Card benefits: purchases a card's credits pay back, and the credits a few days later, used in
+    # some periods and left in others. One September purchase is paid back in October, and one
+    # credit matches none of the card's benefits, as happens with real statements.
+    for year in range(start.year, today.year + 1):
+        for month in range(1, 13):
+            first = date(year, month, 1)
+            add("online", -1_599, first.replace(day=5), "DISNEY PLUS", "Disney+", "ENTERTAINMENT_TV_AND_MOVIES")
+            if month not in (2, 8):
+                add("online", 1_599, first.replace(day=7), "PLATINUM DIGITAL ENTERTAINMENT CREDIT")
+            add("online", -999, first.replace(day=9), "UBER ONE MEMBERSHIP", "Uber One", "TRANSPORTATION_TAXIS_AND_RIDE_SHARES")
+            add("online", 999, first.replace(day=10), "PLATINUM UBER ONE CREDIT")
+            if month not in (4, 9):
+                add("spare", -rng.randint(1_400, 3_200), first.replace(day=12), "GRUBHUB*ORDER", "Grubhub", "FOOD_AND_DRINK_RESTAURANT")
+                add("spare", 1_000, first.replace(day=13), "AMEX DINING CREDIT")
+        for key, cents, (month, day_of_month), text, merchant, pfc in [
+            ("online", -20_900, (1, 15), "CLEARME.COM", "CLEAR", "TRAVEL_OTHER_TRAVEL"),
+            ("online", 20_900, (1, 17), "PLATINUM CLEAR PLUS CREDIT", None, None),
+            ("online", 10_000, (2, 20), "PLATINUM RESY CREDIT", None, None),
+            ("online", -9_800, (3, 10), "LULULEMON ATHLETICA 0123", "lululemon", "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES"),
+            ("online", 7_500, (3, 12), "AMEX LULULEMON CREDIT", None, None),
+            ("online", -68_000, (4, 3), "AMEX TRAVEL FINE HOTELS", "Amex Travel", "TRAVEL_LODGING"),
+            ("online", 30_000, (4, 8), "PLATINUM HOTEL CREDIT", None, None),
+            ("online", 10_000, (5, 22), "PLATINUM RESY CREDIT", None, None),
+            ("online", -4_000, (6, 21), "UNITED AIRLINES BAG FEE", "United Airlines", "TRAVEL_FLIGHTS"),
+            ("online", 4_000, (6, 24), "AMEX AIRLINE FEE CREDIT", None, None),
+            ("online", 5_000, (8, 14), "AMEX STATEMENT CREDIT", None, None),
+            ("online", -11_800, (9, 29), "LULULEMON ATHLETICA 0123", "lululemon", "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES"),
+            ("online", 7_500, (10, 2), "AMEX LULULEMON CREDIT", None, None),
+            ("spare", 5_000, (3, 6), "AMEX RESY CREDIT", None, None),
+            ("travel", -79_500, (3, 12), "ANNUAL MEMBERSHIP FEE", None, "BANK_FEES_OTHER_BANK_FEES"),
+            ("travel", 15_000, (5, 16), "SAPPHIRE EXCLUSIVE TABLES DINING CREDIT", None, None),
+            ("travel", 30_000, (6, 1), "TRAVEL CREDIT $300/YEAR", None, None),
+            ("travel", -52_000, (6, 25), "CHASE TRAVEL THE EDIT", "Chase Travel", "TRAVEL_LODGING"),
+            ("travel", 25_000, (6, 27), "THE EDIT HOTEL CREDIT", None, None),
+            ("travel", -32_000, (8, 10), "STUBHUB", "StubHub", "ENTERTAINMENT_SPORTING_EVENTS_AMUSEMENT_PARKS_AND_MUSEUMS"),
+            ("travel", 15_000, (8, 12), "STUBHUB CREDIT", None, None),
+            ("rewards", -3_500, (9, 7), "UNITED AIRLINES BAG FEE", "United Airlines", "TRAVEL_FLIGHTS"),
+            ("rewards", 3_500, (9, 9), "AIRLINE INCIDENTAL STATEMENT CREDIT", None, None),
+        ]:
+            add(key, cents, date(year, month, day_of_month), text, merchant, pfc)
 
     # Each month's statement is paid in full from checking, on the due day (see DUE_DAY).
     owed: dict[tuple[str, int, int], int] = defaultdict(int)
@@ -232,6 +292,17 @@ def main() -> int:
                 for key, closed, owed, minimum, due, last in statements
             ],
         )
+        conn.executemany(
+            "INSERT INTO account_settings (account_id, card_product, updated_at) VALUES (?, ?, ?)",
+            [(ids[key], product, now) for key, product in CARD_PRODUCTS.items()],
+        )
+        marks = [
+            (ids[key], benefit, date(today.year, month, 1).isoformat(), now)
+            for (key, benefit), (step, unmarked) in MARKED.items()
+            for month in range(1, 13, step)
+            if month + step <= today.month and month not in unmarked  # periods that are over
+        ]
+        conn.executemany("INSERT INTO benefit_marks (account_id, benefit_id, period_start, created_at) VALUES (?, ?, ?, ?)", marks)
     enrich_all(conn)
     print(f"Wrote {len(rows)} made-up transactions to {path}")
     return 0

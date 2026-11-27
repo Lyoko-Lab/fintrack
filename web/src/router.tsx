@@ -7,6 +7,7 @@ export const ROUTES = {
   overview: "/",
   activity: "/activity",
   insights: "/insights",
+  benefits: "/benefits",
   rules: "/rules",
   accounts: "/accounts",
 } as const;

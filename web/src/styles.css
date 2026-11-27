@@ -1708,6 +1708,209 @@ button.cal-cell:hover:not(:disabled) {
   }
 }
 
+/* Card benefits: per card, which card it is, then a row per benefit with what is left of the period
+   today is in and a strip of the year's periods; the credits found come after, folded. */
+
+.card-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding-bottom: 8px;
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.inline-field select,
+.credit-row select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.hint.warn {
+  margin: 0;
+  color: var(--warn);
+}
+
+.excluded-card .benefits-table td {
+  color: var(--muted);
+}
+
+.benefits-table td {
+  vertical-align: top;
+}
+
+.benefits-table .benefit-name {
+  min-width: 15em;
+  max-width: 28em;
+  white-space: normal;
+}
+
+.benefit-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.tag {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--ink-2);
+}
+
+.period-state.used {
+  color: var(--good);
+}
+
+.period-state.missed {
+  color: var(--bad);
+}
+
+.period-state.soon,
+.benefits-table small.soon,
+.ending-benefits small.soon {
+  color: var(--warn);
+}
+
+/* One cell per period, as wide as the strip allows: twelve thin ones for a monthly credit, one for a yearly. */
+.period-strip {
+  display: grid;
+  grid-template-columns: repeat(var(--periods), minmax(0, 1fr));
+  gap: 2px;
+  width: 132px;
+  margin: 3px 0 4px;
+}
+
+.period-cell {
+  height: 14px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: var(--surface-sunken);
+}
+
+.period-cell:hover:not(:disabled) {
+  border-color: var(--ink-2);
+  background: var(--surface-sunken);
+}
+
+.period-cell:disabled {
+  opacity: 1;
+}
+
+.period-cell.used,
+.period-cell.used:hover:not(:disabled) {
+  background: var(--good);
+}
+
+.period-cell.partial,
+.period-cell.partial:hover:not(:disabled) {
+  background: linear-gradient(to top, var(--good) 50%, var(--surface-sunken) 50%);
+}
+
+.period-cell.open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.period-cell.missed,
+.period-cell.missed:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 40%, var(--surface-sunken));
+}
+
+.period-cell.unmarked {
+  background: repeating-linear-gradient(135deg, var(--hairline) 0 2px, var(--surface-sunken) 2px 4px);
+}
+
+.period-cell.upcoming {
+  border-color: var(--hairline);
+  background: none;
+}
+
+.benefit-credits {
+  padding: 4px 0 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.benefit-credits h3 {
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.benefit-credits summary {
+  padding: 8px 0 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.benefit-credits ul,
+.other-cards,
+.ending-benefits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.credit-row {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr) auto minmax(0, 15em);
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 13px;
+}
+
+.credit-row + .credit-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.credit-row .num {
+  font-variant-numeric: tabular-nums;
+}
+
+.other-cards li,
+.ending-benefits li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.other-cards li {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.other-cards li:first-child,
+.ending-benefits li:first-child {
+  border-top: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
@@ -1731,7 +1934,7 @@ button.cal-cell:hover:not(:disabled) {
     border-bottom: 1px solid var(--hairline);
   }
 
-  /* Five pages don't fit a phone's width: the row scrolls sideways instead of clipping. */
+  /* Six pages don't fit a phone's width: the row scrolls sideways instead of clipping. */
   .sidebar nav {
     flex-direction: row;
     min-width: 0;
@@ -1820,6 +2023,22 @@ button.cal-cell:hover:not(:disabled) {
 
   .nav-link {
     padding: 6px 6px;
+  }
+
+  .benefits-table .benefit-name {
+    min-width: 11em;
+  }
+
+  .credit-row {
+    grid-template-columns: 4.5em minmax(0, 1fr) auto;
+  }
+
+  .credit-row select {
+    grid-column: 2 / -1;
+  }
+
+  .other-cards li {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

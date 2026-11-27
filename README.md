@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A personal finance system that runs on your Mac. Every day it syncs your bank transactions into one ledger, tells income, spending and transfers apart, and shows it all in a local web app: headline numbers, a transaction feed, insights, credit card due dates and a cash flow forecast. The design is in [docs/DESIGN.md](docs/DESIGN.md).
+A personal finance system that runs on your Mac. Every day it syncs your bank transactions into one ledger, tells income, spending and transfers apart, and shows it all in a local web app: headline numbers, a transaction feed, insights, credit card due dates and benefits, and a cash flow forecast. The design is in [docs/DESIGN.md](docs/DESIGN.md).
 
-Status: **Phase 2**. Automatic sync, transfer matching, automatic categories plus your own category rules, and credit card statements. The web app has five pages (Overview, Transactions, Insights, Rules and Accounts), in English or Chinese.
+Status: **Phase 2**. Automatic sync, transfer matching, automatic categories plus your own category rules, credit card statements and card benefits. The web app has six pages (Overview, Transactions, Insights, Benefits, Rules and Accounts), in English or Chinese.
 
 ## Setup
 
@@ -119,6 +119,16 @@ uv run fintrack update --dev
 The first goes to a given release; the second follows the latest code on GitHub (the development version), and deploys commits you made locally too. A release candidate such as `0.3.0-rc.1` is only installed when you name it.
 
 The update stops before changing anything if the checkout has uncommitted changes, if it would roll a development version back to an older release without being asked, or if the version is older than your database's last migration, which that version couldn't run on. A failed build leaves the running app as it was.
+
+## Card benefits
+
+The Benefits page tracks the statement credits and perks of American Express, Chase and Bank of America cards: for each card, how much of this year's credits you have used, what is left in this period and until when, and what expired unused. The Overview reminds you of the ones ending soon.
+
+- Fintrack recognizes most cards from their names. For one it doesn't, or gets wrong, choose the card at the top of its section.
+- Credits that never reach the statement (Uber Cash, DoorDash and Lyft promos) and Freedom Flex's quarterly activation are yours to mark: click **Mark used**, or a period's cell in the row of cells.
+- When a statement credit counts toward the wrong benefit, or isn't recognized, say which benefit it is in the list under the card.
+
+The benefits are as the issuers described them on November 26, 2026; they change, so check your card's own benefits page too. How credits are recognized and counted is in [docs/DESIGN.md](docs/DESIGN.md) §6.
 
 ## Language
 

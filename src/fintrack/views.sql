@@ -25,6 +25,8 @@ SELECT
     a.limit_cents,
     a.balance_as_of,
     COALESCE(s.excluded, 0) AS excluded,
+    s.card_product,
+    s.card_year_month,
     i.institution_name
 FROM accounts a
 JOIN items i ON i.id = a.item_id

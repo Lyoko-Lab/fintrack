@@ -1,11 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type LedgerRow, type Status } from "../api";
 import { CashFlowForecast } from "../components/CashFlowForecast";
 import { PaymentCalendar } from "../components/PaymentCalendar";
 import { StatTile } from "../components/StatTile";
 import { TransactionList } from "../components/TransactionList";
-import { money, periodLabel } from "../format";
-import { useI18n } from "../i18n";
+import { money, periodLabel, shortDay } from "../format";
+import { benefitName, useI18n } from "../i18n";
 import { Link } from "../router";
 
 /** Credit card payments coming up, as a calendar of the next few weeks, with what is left to pay. */
@@ -27,6 +27,69 @@ function UpcomingPayments() {
         </Link>
       </div>
       <PaymentCalendar payments={all} />
+    </section>
+  );
+}
+
+const BENEFITS_SHOWN = 6;
+
+/** Benefits whose period ends soon with something left on them, soonest first; each can be marked used here. */
+function EndingBenefits() {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const benefits = useQuery({ queryKey: ["benefits"], queryFn: api.benefits });
+  const mark = useMutation({
+    mutationFn: api.markBenefit,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["benefits"] }),
+  });
+  const ending = benefits.data?.ending ?? [];
+  if (ending.length === 0) return null;
+  const left = ending.reduce((sum, item) => sum + (item.left_cents ?? 0), 0);
+  return (
+    <section className="panel">
+      <div className="panel-header">
+        <h2>{t.overview.benefits}</h2>
+        <span className="muted small-text">{t.overview.benefitsSummary(left > 0 ? money(left) : null, ending.length)}</span>
+        <Link to="benefits" className="panel-link">
+          {t.overview.viewBenefits}
+        </Link>
+      </div>
+      <ul className="ending-benefits">
+        {ending.slice(0, BENEFITS_SHOWN).map((item) => {
+          const name = benefitName({ id: item.benefit_id, name: item.name });
+          const day = shortDay(item.deadline);
+          return (
+            <li key={`${item.account_id}:${item.benefit_id}`}>
+              <span className="cell-stack">
+                <span>{name}</span>
+                <small>
+                  {item.account_name}
+                  {item.account_mask ? ` ··${item.account_mask}` : ""}
+                </small>
+              </span>
+              <span className="cell-stack num">
+                {item.left_cents !== null && <span>{money(item.left_cents)}</span>}
+                <small className={item.days_left <= 3 ? "soon" : undefined}>
+                  {item.left_cents === null ? t.overview.benefitDue(day, item.days_left) : t.overview.benefitEnds(day, item.days_left)}
+                </small>
+              </span>
+              <button
+                type="button"
+                className="text-button"
+                disabled={mark.isPending}
+                aria-label={t.overview.markBenefit(name, `${item.account_name}${item.account_mask ? ` ··${item.account_mask}` : ""}`)}
+                onClick={() =>
+                  mark.mutate({ account_id: item.account_id, benefit_id: item.benefit_id, period_start: item.period_start, used: true })
+                }
+              >
+                {item.left_cents === null ? t.benefits.markDone : t.benefits.markUsed}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {mark.error && <p className="error small">{mark.error.message}</p>}
+      {ending.length > BENEFITS_SHOWN && <p className="footnote">{t.overview.moreBenefits(ending.length - BENEFITS_SHOWN)}</p>}
     </section>
   );
 }
@@ -108,6 +171,8 @@ export function OverviewPage({ status, onSelect }: { status: Status | undefined;
       <CashFlowForecast />
 
       <UpcomingPayments />
+
+      <EndingBenefits />
 
       <section className="panel">
         <div className="panel-header">
