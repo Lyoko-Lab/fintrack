@@ -9,8 +9,9 @@ Today's balances are carried forward day by day with what the last six months sh
   13 weeks (so a one-off like a flight doesn't inflate it), spread evenly over the days and split
   between the accounts the way it has been.
 - Card payments, as on the payment calendar: what is left of each card's statement is paid in full
-  on its due date, and the next statement (the charges in between) a month later. They move money from the bank to a card, so they change
-  the cash in the bank but not net cash position, which already subtracts what the cards owe.
+  on its due date, and each next statement (the charges in between) on the same due day of the
+  months after, as banks keep it. They move money from the bank to a card, so they change the
+  cash in the bank but not net cash position, which already subtracts what the cards owe.
 
 Income that doesn't recur, like a tax refund or a bonus, isn't projected, so the forecast leans low.
 The past part of the chart is the positions of measures.py, as on the Overview.
@@ -27,7 +28,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from .measures import balances, positions
-from .reports import card_payments
+from .reports import STATEMENT_TO_DUE_DAYS, card_payments
 
 HISTORY_DAYS = 60
 HORIZON_DAYS = 60
@@ -36,7 +37,6 @@ BASELINE_WEEKS = 13  # where the everyday spending rate comes from
 STEADY = 0.75  # the share of gaps that must fit the rhythm
 # How late an expected transaction can be before the series counts as stopped.
 GRACE = {"weekly": 2, "biweekly": 3, "semimonthly": 3, "monthly": 5}
-GRACE_DAYS = 25  # from a card statement to its due date, when the bank doesn't say
 
 
 @dataclass
@@ -163,22 +163,40 @@ class _Card:
     account_id: int
     name: str
     debt: float
-    unbilled: float = 0.0  # charged since the last statement
-    closes: date | None = None  # the next statement date
-    statement_day: int = 0
-    days_to_pay: int = GRACE_DAYS  # from statement to due date
+    unbilled: float = 0.0  # charged since the latest statement
+    next_due: date | None = None  # when the statement after the latest one is due
+    due_day: int = 0  # the card's due day of the month, which banks keep the same every month
+    days_to_pay: int = STATEMENT_TO_DUE_DAYS  # from a statement to its due date
     payments: dict[date, float] = field(default_factory=dict)
+    estimated: set[date] = field(default_factory=set)  # payments of statements not issued yet
 
-    def pay(self, day: date, amount: float) -> None:
+    @property
+    def closes(self) -> date | None:
+        """When the next statement is issued: its due date less the card's grace period."""
+        return None if self.next_due is None else self.next_due - timedelta(days=self.days_to_pay)
+
+    def pay(self, day: date, amount: float, *, estimated: bool = False) -> None:
         self.payments[day] = self.payments.get(day, 0.0) + amount
+        if estimated:
+            self.estimated.add(day)
+
+    def bill(self) -> None:
+        """Issue the next statement: what was charged since the last one, due on next_due."""
+        if self.next_due is None:
+            return
+        if self.unbilled >= 1:
+            self.pay(self.next_due, self.unbilled, estimated=True)
+        self.unbilled = 0.0
+        self.next_due = _on_day(_add_months(self.next_due, 1), self.due_day)
 
 
 def _cards(conn: sqlite3.Connection, today: date) -> tuple[dict[int, _Card], int]:
     """Each card's debt and the payments already known; the number of cards without a due date.
 
     The payments are the payment calendar's: what is left of the statement, paid in full on the due
-    date. A bank that leaves out the statement's amount gets the card's whole balance paid instead,
-    and one that leaves out the statement's date has it put a usual grace period before the due date.
+    date. A bank that leaves out the statement's amount gets the card's whole balance paid instead.
+    Later statements are due on the same day of the following months, issued as long before as the
+    latest one was (reports.issued_on dates it when the bank doesn't).
     """
     statements = {payment["account_id"]: payment for payment in card_payments(conn, today)}
     cards: dict[int, _Card] = {}
@@ -197,18 +215,75 @@ def _cards(conn: sqlite3.Connection, today: date) -> tuple[dict[int, _Card], int
         if owed > 0:
             card.pay(max(due, today + timedelta(days=1)), owed)
         card.unbilled = max(card.debt - owed, 0.0)
-        closed = due - timedelta(days=GRACE_DAYS)
-        if statement["statement_date"]:
-            closed = date.fromisoformat(statement["statement_date"])
-        card.statement_day = closed.day
-        card.days_to_pay = (due - closed).days
-        card.closes = closed
-        while card.closes <= today:
-            card.closes = _on_day(_add_months(card.closes, 1), card.statement_day)
+        issued = date.fromisoformat(statement["issued_on"]) if statement["issued_on"] else due - timedelta(days=STATEMENT_TO_DUE_DAYS)
+        card.days_to_pay = max((due - issued).days, 1)
+        card.due_day = due.day
+        card.next_due = _on_day(_add_months(due, 1), card.due_day)
+        while card.closes is not None and card.closes <= today:
+            # A statement the bank hasn't reported yet: its charges stay unbilled until the next one.
+            card.next_due = _on_day(_add_months(card.next_due, 1), card.due_day)
     return cards, unknown
 
 
+@dataclass
+class _Run:
+    """One run of the forecast, from which both the chart and the payment calendar are drawn."""
+
+    as_of: str | None
+    history: list[dict[str, Any]]
+    projection: list[dict[str, Any]]
+    events: list[dict[str, Any]]
+    recurring: list[Recurring]
+    end: date
+    daily: float
+    cards_without_due_date: int
+    card_payments: dict[int, list[tuple[date, int, bool]]]  # by card: (day, amount, estimated)
+
+
 def forecast(conn: sqlite3.Connection, today: date) -> dict[str, Any]:
+    run = _simulate(conn, today)
+    return {
+        "today": today.isoformat(),
+        "as_of": run.as_of,
+        "history": run.history,
+        "forecast": run.projection,
+        "events": run.events,
+        "recurring": [
+            {
+                "name": series.name,
+                "direction": series.direction,
+                "cadence": series.cadence,
+                "amount": series.amount,
+                "next_date": next(iter(_upcoming(series, today, run.end)), series.after(series.last)).isoformat(),
+                "account_name": series.account_name,
+                "account_type": series.account_type,
+            }
+            for series in sorted(run.recurring, key=lambda s: (s.direction != "in", -abs(s.amount)))
+        ],
+        "daily_spending": round(run.daily),
+        "cards_without_due_date": run.cards_without_due_date,
+    }
+
+
+def upcoming_card_payments(conn: sqlite3.Connection, today: date) -> list[dict[str, Any]]:
+    """The payment calendar: each card's latest statement (reports.card_payments), with the payments
+    the forecast expects after it within its two months: the next statements, each billing what is
+    charged until it is issued, due on the card's due day of the following month."""
+    run = _simulate(conn, today)
+    return [
+        {
+            **payment,
+            "upcoming": [
+                {"due_date": day.isoformat(), "amount_cents": amount}
+                for day, amount, estimated in run.card_payments.get(payment["account_id"], [])
+                if estimated
+            ],
+        }
+        for payment in card_payments(conn, today)
+    ]
+
+
+def _simulate(conn: sqlite3.Connection, today: date) -> _Run:
     cash_today, _, as_of = balances(conn)
     past = positions(conn, today - timedelta(days=HISTORY_DAYS), today)
     history = [{"date": p.day.isoformat(), "net": p.net, "cash": p.cash} for p in past]
@@ -251,6 +326,7 @@ def forecast(conn: sqlite3.Connection, today: date) -> dict[str, Any]:
         for day in _upcoming(series, today, end):
             planned[day].append(series)
     events: list[dict[str, Any]] = []
+    paid_from_bank: dict[int, list[tuple[date, int, bool]]] = defaultdict(list)
     projection = []
     cash_left = float(cash_today)
     for offset in range(1, HORIZON_DAYS + 1):
@@ -271,38 +347,16 @@ def forecast(conn: sqlite3.Connection, today: date) -> dict[str, Any]:
             card.debt += charged.get(card.account_id, 0.0)
             card.unbilled += charged.get(card.account_id, 0.0)
             if card.closes == day:
-                if card.unbilled >= 1:
-                    card.pay(day + timedelta(days=card.days_to_pay), card.unbilled)
-                card.unbilled = 0.0
-                card.closes = _on_day(_add_months(day, 1), card.statement_day)
+                card.bill()
             if (paid := card.payments.pop(day, None)) is not None:
                 card.debt -= paid
                 cash_left -= paid
                 events.append(_event(day, "card", card.name, -round(paid), "depository"))
+                paid_from_bank[card.account_id].append((day, round(paid), day in card.estimated))
         debt = sum(card.debt for card in cards.values())
         projection.append({"date": day.isoformat(), "net": round(cash_left - debt), "cash": round(cash_left)})
 
-    return {
-        "today": today.isoformat(),
-        "as_of": as_of,
-        "history": history,
-        "forecast": projection,
-        "events": events,
-        "recurring": [
-            {
-                "name": series.name,
-                "direction": series.direction,
-                "cadence": series.cadence,
-                "amount": series.amount,
-                "next_date": next(iter(_upcoming(series, today, end)), series.after(series.last)).isoformat(),
-                "account_name": series.account_name,
-                "account_type": series.account_type,
-            }
-            for series in sorted(recurring, key=lambda s: (s.direction != "in", -abs(s.amount)))
-        ],
-        "daily_spending": round(daily),
-        "cards_without_due_date": cards_without_due_date,
-    }
+    return _Run(as_of, history, projection, events, recurring, end, daily, cards_without_due_date, paid_from_bank)
 
 
 def _event(day: date, kind: str, name: str, amount: int, account_type: str) -> dict[str, Any]:

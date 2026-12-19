@@ -7,6 +7,8 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 ## Unreleased
 
 - Fixed: a card whose bank leaves out the statement date, as Bank of America does, now counts as paid when autopay pays it; before, it showed as unpaid, and as overdue once its due date passed. Refunds and statement credits after a statement also count toward it, so autopay paying the smaller balance left after one no longer leaves the card looking unpaid.
+- Upcoming card payments shows the next two months, with each card's next statements as the forecast expects them, outlined dashed and marked ≈.
+- The forecast puts later card statements on the card's due day; after a statement at the end of a month, it used to land a day early.
 - `fintrack status` says which statement details a bank leaves out.
 - A Benefits page for credit card benefits. For the American Express, Chase and Bank of America cards Fintrack knows (15 of them, as of November 26, 2026), it shows each statement credit and perk: how much of this year's you have used, what is left in this period and until when, and what expired unused. Credits are recognized on your statements and counted in the period of the purchase they pay back. Benefits that never reach the statement, such as Uber Cash, and Freedom Flex's quarterly activation are marked used by hand. You can choose which card a card is, when its card year starts, and which benefit a credit counts toward.
 - The Overview lists the card benefits ending soon with what is left on them, each of which can be marked used there.

@@ -118,6 +118,7 @@ const en = {
       total === null
         ? "All statements are paid"
         : `${total} left to pay${paid > 0 ? `, ${plural(paid, "card")} already paid` : ""}`,
+    nextStatements: (amount: string) => `next statements ≈ ${amount}`,
     viewAccounts: "View accounts →",
     recent: "Recent transactions",
     viewAll: "View all →",
@@ -176,6 +177,12 @@ const en = {
     cards: (n: number) => plural(n, "card"),
     toPay: (amount: string) => `${amount} to pay`,
     allPaid: "all paid",
+    toPayEstimated: (amount: string) => `about ${amount} to pay`,
+    about: (amount: string) => `≈ ${amount}`,
+    estimated: "Estimated",
+    nextStatement: "Next statement",
+    estimateNote:
+      "≈ The next statement isn't issued yet: it's what has been charged since the last one, plus the spending the forecast expects until it's issued.",
     tile: (day: string, cards: number, summary: string, overdue: boolean) =>
       `${day}: ${plural(cards, "card")} due, ${summary}${overdue ? " (overdue)" : ""}`,
     day: (heading: string, cards: number, owed: string | null) =>

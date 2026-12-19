@@ -17,11 +17,15 @@ function UpcomingPayments() {
   const open = all.filter((payment) => payment.state !== "paid");
   const paid = all.length - open.length;
   const total = open.reduce((sum, payment) => sum + (payment.remaining_cents ?? 0), 0);
+  const next = all.reduce((sum, payment) => sum + (payment.upcoming[0]?.amount_cents ?? 0), 0);
   return (
     <section className="panel">
       <div className="panel-header">
         <h2>{t.overview.payments}</h2>
-        <span className="muted small-text">{t.overview.paymentsSummary(open.length > 0 ? money(total) : null, paid)}</span>
+        <span className="muted small-text">
+          {t.overview.paymentsSummary(open.length > 0 ? money(total) : null, paid)}
+          {next > 0 && ` · ${t.overview.nextStatements(money(next))}`}
+        </span>
         <Link to="accounts" className="panel-link">
           {t.overview.viewAccounts}
         </Link>

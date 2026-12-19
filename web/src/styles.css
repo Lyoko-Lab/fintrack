@@ -856,6 +856,17 @@ button.cal-cell:hover:not(:disabled) {
   font-size: 9px;
 }
 
+/* A statement not issued yet: the forecast's estimate, so its tile is outlined dashed. */
+.cal-cell.estimated:not(.selected) {
+  outline: 1px dashed var(--ink-2);
+  outline-offset: -3px;
+}
+
+.estimated-swatch {
+  outline: 1px dashed var(--ink-2);
+  outline-offset: -2px;
+}
+
 .today-swatch {
   box-shadow: inset 0 0 0 2px var(--accent);
 }

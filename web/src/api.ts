@@ -84,6 +84,8 @@ export interface CardPayment {
   remaining_cents: number | null; // still to pay on the statement; null when its amount is unknown
   days_left: number | null; // until the due date; negative once it has passed
   state: "due" | "overdue" | "paid";
+  issued_on: string | null; // the statement date, estimated when the bank leaves it out
+  upcoming: { due_date: string; amount_cents: number }[]; // the next statements, as the forecast expects them
 }
 
 /** One day of the cash flow forecast's line: net cash position, and the cash in the bank alone. */

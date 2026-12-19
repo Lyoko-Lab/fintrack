@@ -8,7 +8,7 @@ import pytest
 from ledger_fakes import add_account, add_txn
 
 from fintrack.enrich import enrich_all
-from fintrack.forecast import Recurring, _cadence, find_recurring, forecast
+from fintrack.forecast import Recurring, _cadence, find_recurring, forecast, upcoming_card_payments
 
 TODAY = date(2026, 11, 14)  # a Saturday
 
@@ -142,3 +142,25 @@ def test_cards_are_paid_on_their_due_dates_even_when_the_bank_leaves_details_out
         ("2026-12-25", "Freedom ··1111", -15_000),
     ]
     assert result["cards_without_due_date"] == 0
+
+
+def test_later_statements_are_due_on_the_cards_due_day(db: sqlite3.Connection):
+    # Issued on the last day of November and due on the 25th: the statement after it is due on
+    # January 25, however long December is (stepping from the 30th would give the 24th).
+    add_account(db, "Everyday Checking", "depository", current_cents=500_000)
+    card = add_account(db, "Rewards Card", "credit", mask="0202", current_cents=30_000)
+    db.execute(
+        """
+        INSERT INTO card_statements (account_id, statement_date, statement_cents, due_date, updated_at)
+        VALUES (?, '2026-11-30', 20000, '2026-12-25', '2026-12-19T00:00:00Z')
+        """,
+        (card,),
+    )
+    today = date(2026, 12, 19)
+
+    [payment] = upcoming_card_payments(db, today)
+
+    assert (payment["due_date"], payment["remaining_cents"]) == ("2026-12-25", 20_000)  # on the statement
+    assert payment["upcoming"] == [{"due_date": "2027-01-25", "amount_cents": 10_000}]  # charged since, no spending yet
+    cards = [(e["date"], -e["amount"]) for e in forecast(db, today)["events"] if e["kind"] == "card"]
+    assert cards == [("2026-12-25", 20_000), ("2027-01-25", 10_000)]

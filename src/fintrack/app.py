@@ -239,7 +239,8 @@ def create_app(
 
     @app.get("/api/card-payments")
     def get_card_payments(db: Db) -> list[dict[str, Any]]:
-        return reports.card_payments(db, date.today())
+        # The latest statements, with the payments the forecast expects after them.
+        return forecast.upcoming_card_payments(db, date.today())
 
     @app.get("/api/benefits")
     def get_benefits(db: Db) -> dict[str, Any]:
