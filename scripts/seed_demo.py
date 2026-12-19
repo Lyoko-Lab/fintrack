@@ -40,6 +40,7 @@ INSTITUTIONS = {
     "Fabrikam Express": [
         ("online", "Online Card", "0606", "credit", "credit card"),
         ("spare", "Spare Card", "0707", "credit", "credit card"),
+        ("hotel", "Hotel Card", "0808", "credit", "credit card"),
     ],
 }
 # How each bank's checking account describes paying that bank's cards.
@@ -51,12 +52,15 @@ CARD_PAYMENT = {
 # Statements close at month end and are due on this day of the next month. Cards are paid in
 # full on the due day, except the spare card, which is paid the day after its statement closes,
 # and the rewards card, whose autopay pays a few days before the due date.
-DUE_DAY = {"rewards": 22, "dining": 15, "travel": 15, "grocery": 15, "online": 5, "spare": 5}
+DUE_DAY = {"rewards": 22, "dining": 15, "travel": 15, "grocery": 15, "online": 5, "spare": 5, "hotel": 25}
 PAID_EARLY = {"spare"}
 AUTOPAY_DAYS_EARLY = {"rewards": 9}
 # Banks whose statements come without their issue date, as Bank of America's do.
 UNDATED_STATEMENTS = {"Northwind Bank"}
-CREDIT_LIMIT = {"rewards": 1_000_000, "dining": 800_000, "travel": 1_500_000, "grocery": 600_000, "online": 1_200_000, "spare": 300_000}
+CREDIT_LIMIT = {
+    "rewards": 1_000_000, "dining": 800_000, "travel": 1_500_000, "grocery": 600_000, "online": 1_200_000, "spare": 300_000,
+    "hotel": 2_000_000,
+}  # fmt: skip
 # Which card each made-up card is, for its benefits: these banks aren't issuers Fintrack recognizes,
 # so the cards are chosen as a user would on the Benefits page. The grocery card is left unrecognized.
 CARD_PRODUCTS = {
@@ -65,6 +69,7 @@ CARD_PRODUCTS = {
     "travel": "chase_sapphire_reserve",
     "dining": "chase_freedom_flex",
     "rewards": "boa_premium_rewards",
+    "hotel": "amex_hilton_aspire",  # statement credits, a free night each card year, and free nights for spending
 }
 # Benefits marked used by hand in this year's past periods, but for the ones starting in the months
 # listed: credits that never reach a statement (Uber Cash, DoorDash, Lyft), and Freedom Flex's
@@ -174,6 +179,16 @@ def generate(today: date, rng: random.Random) -> tuple[list[Row], list[Statement
             if month not in (4, 9):
                 add("spare", -rng.randint(1_400, 3_200), first.replace(day=12), "GRUBHUB*ORDER", "Grubhub", "FOOD_AND_DRINK_RESTAURANT")
                 add("spare", 1_000, first.replace(day=13), "AMEX DINING CREDIT")
+            # The hotel card: bills and travel, toward its free nights for spending.
+            add("hotel", -(14_500 + 900 * (month % 4)), first.replace(day=20), "HARBOR MUTUAL INSURANCE", "Harbor Mutual",
+                "GENERAL_SERVICES_INSURANCE")  # fmt: skip
+            add("hotel", -(52_000 + 4_000 * (month % 3)), first.replace(day=23), "BRIGHTLINE HOME SERVICES", "Brightline",
+                "HOME_IMPROVEMENT_REPAIR_AND_MAINTENANCE")  # fmt: skip
+            if month % 3 == 2:
+                add("hotel", -(38_000 + 6_000 * (month % 5)), first.replace(day=14), "DELTA AIR LINES", "Delta Air Lines",
+                    "TRAVEL_FLIGHTS")  # fmt: skip
+            if month in (5, 8, 11):
+                add("hotel", -(61_000 + 7_000 * (month % 4)), first.replace(day=6), "HILTON GARDEN INN", "Hilton", "TRAVEL_LODGING")
         for key, cents, (month, day_of_month), text, merchant, pfc in [
             ("online", -20_900, (1, 15), "CLEARME.COM", "CLEAR", "TRAVEL_OTHER_TRAVEL"),
             ("online", 20_900, (1, 17), "PLATINUM CLEAR PLUS CREDIT", None, None),
@@ -198,6 +213,14 @@ def generate(today: date, rng: random.Random) -> tuple[list[Row], list[Statement
             ("travel", 15_000, (8, 12), "STUBHUB CREDIT", None, None),
             ("rewards", -3_500, (9, 7), "UNITED AIRLINES BAG FEE", "United Airlines", "TRAVEL_FLIGHTS"),
             ("rewards", 3_500, (9, 9), "AIRLINE INCIDENTAL STATEMENT CREDIT", None, None),
+            # The hotel card's annual fee dates its card year from February. The first half's resort
+            # credit is used and the second's isn't yet; the third quarter's flight went without one.
+            ("hotel", -55_000, (2, 3), "ANNUAL MEMBERSHIP FEE", None, "BANK_FEES_OTHER_BANK_FEES"),
+            ("hotel", 5_000, (2, 16), "AMEX FLIGHT CREDIT", None, None),
+            ("hotel", -84_000, (3, 6), "HILTON HAWAIIAN VILLAGE RESORT", "Hilton", "TRAVEL_LODGING"),
+            ("hotel", 20_000, (3, 9), "HILTON RESORT CREDIT", None, None),
+            ("hotel", 5_000, (5, 16), "AMEX FLIGHT CREDIT", None, None),
+            ("hotel", 5_000, (11, 16), "AMEX FLIGHT CREDIT", None, None),
         ]:
             add(key, cents, date(year, month, day_of_month), text, merchant, pfc)
 

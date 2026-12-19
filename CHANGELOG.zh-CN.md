@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+- 权益页认识联名卡了：American Express 的 Hilton Honors、Marriott Bonvoy 和 Delta SkyMiles 联名卡；Chase 的 Marriott Bonvoy、IHG One Rewards、World of Hyatt、United 和 Southwest 联名卡；以及 Bank of America 的 Atmos Rewards Ascent。共 46 种卡，新增的卡在 2026 年 12 月 19 日对照了发卡行官网。
+- 发卡行每个卡年发放的免费房晚、同伴机票券和折扣码也能追踪了：用过后标记为已用；还没用的，总览会在卡年结束前提醒。
+- 消费达标奖励（比如自然年内这张卡消费满 $15,000 后的免费房晚）会显示这张卡的消费进度，按发卡行的算法计算。发卡行算出的不一样时，可以手动标记为已达成。
+- 权益页会注明每项权益按自然年还是按卡年重置，并写出卡年的起止日期。比如 Sapphire Reserve 的旅行抵扣按卡年计算，其他抵扣按自然年。
+
 ## 0.5.0 - 2026-12-19
 
 - 新增「权益」页，追踪信用卡权益。对 Fintrack 认识的 American Express、Chase 和 Bank of America 信用卡（截至 2026 年 11 月 26 日共 15 种），列出每一项账单抵扣和权益：今年用了多少、本期还剩多少、到哪天截止，以及过期没用的部分。抵扣从账单上自动识别，并计入它所抵扣的那笔消费所在的周期。Uber Cash 这类不上账单的权益和 Freedom Flex 每季度的类别激活，需要手动标记为已用。你可以指定一张卡是哪种卡、它的卡年从哪个月开始，以及某笔抵扣计入哪项权益。

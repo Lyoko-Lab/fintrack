@@ -13,7 +13,7 @@ import {
   type CardProductOption,
 } from "../api";
 import { PeriodStrip, periodName } from "../components/PeriodStrip";
-import { daysUntil, fullDay, money, shortDay } from "../format";
+import { daysUntil, fullDay, money, rangeLabel, shortDay } from "../format";
 import { benefitName, benefitNote, useI18n } from "../i18n";
 import { invalidateLedger } from "../queries";
 
@@ -195,6 +195,7 @@ function ProductSelect({ card, products, actions }: { card: CardIdentity; produc
           <optgroup key={issuer} label={issuer}>
             {products
               .filter((product) => product.issuer === issuer)
+              .sort((a, b) => a.name.localeCompare(b.name))
               .map((product) => (
                 <option key={product.id} value={product.id}>
                   {product.benefits > 0 ? product.name : t.benefits.nothingToTrack(product.name)}
@@ -254,51 +255,70 @@ function BenefitRow({
   const toggle = (period: BenefitPeriod) =>
     actions.mark({ account_id: accountId, benefit_id: benefit.id, period_start: period.start, used: !period.marked });
   const current = benefit.current;
-  const toDo = benefit.periods.some((period) => period.cents === null);
+  const spend = benefit.tracking === "spend";
+  const award = benefit.tracking === "award";
+  const toDo = benefit.tracking === "manual" && benefit.periods.some((period) => period.cents === null);
   const done = benefit.periods.filter((period) => period.status === "used").length;
+  const total = benefit.periods.length;
+  const tally = spend
+    ? t.benefits.earnedCount(done, total)
+    : award
+      ? t.benefits.usedCount(done, total)
+      : toDo
+        ? t.benefits.doneOf(done, total)
+        : t.benefits.usedOf(money(benefit.used_cents), money(benefit.value_cents));
+  const markLabel = (period: BenefitPeriod) =>
+    period.marked
+      ? t.benefits.unmarkFor(name, periodName(benefit, period))
+      : spend
+        ? t.benefits.markEarnedFor(name, periodName(benefit, period))
+        : t.benefits.markFor(name, periodName(benefit, period));
   return (
     <tr>
       <td className="benefit-name">
         {name}
         <small className="benefit-note">{benefitNote(benefit)}</small>
-        {(benefit.enroll || benefit.tracking === "manual") && (
+        {(benefit.enroll || benefit.tracking !== "statement") && (
           <span className="tags">
             {benefit.enroll && <span className="tag">{t.benefits.enroll}</span>}
-            {benefit.tracking === "manual" && (
-              <span className="tag" title={t.benefits.manualHint}>
+            {(benefit.tracking === "manual" || award) && (
+              <span className="tag" title={award ? t.benefits.awardHint : t.benefits.manualHint}>
                 {t.benefits.manual}
+              </span>
+            )}
+            {spend && (
+              <span className="tag" title={t.benefits.spendHint}>
+                {t.benefits.spend}
               </span>
             )}
           </span>
         )}
       </td>
-      <td>{t.benefits.cadence[benefit.cadence]}</td>
+      <td>
+        {/* A card year doesn't line up with the calendar, so it names its dates. */}
+        {benefit.cadence === "card_year" && current ? (
+          <span className="cell-stack">
+            <span>{t.benefits.cadence.card_year}</span>
+            <small>{rangeLabel(current.start, current.end)}</small>
+          </span>
+        ) : (
+          t.benefits.cadence[benefit.cadence]
+        )}
+      </td>
       <td>
         <PeriodState benefit={benefit} today={today} soon={soon} />
       </td>
       <td>
         <span className="cell-stack">
           <PeriodStrip benefit={benefit} disabled={actions.busy} onToggle={toggle} />
-          <small>
-            {toDo
-              ? t.benefits.doneOf(done, benefit.periods.length)
-              : t.benefits.usedOf(money(benefit.used_cents), money(benefit.value_cents))}
-          </small>
+          <small>{tally}</small>
         </span>
       </td>
       <td className="row-actions">
-        {/* A period that credits filled needs no mark; one still open, or over unused, can take one. */}
+        {/* A period that credits filled, or purchases earned, needs no mark; one still open, or over, can take one. */}
         {current && (current.marked || current.status !== "used") && (
-          <button
-            type="button"
-            className="text-button"
-            disabled={actions.busy}
-            aria-label={
-              current.marked ? t.benefits.unmarkFor(name, periodName(benefit, current)) : t.benefits.markFor(name, periodName(benefit, current))
-            }
-            onClick={() => toggle(current)}
-          >
-            {current.marked ? t.benefits.unmark : toDo ? t.benefits.markDone : t.benefits.markUsed}
+          <button type="button" className="text-button" disabled={actions.busy} aria-label={markLabel(current)} onClick={() => toggle(current)}>
+            {current.marked ? t.benefits.unmark : spend ? t.benefits.markEarned : toDo ? t.benefits.markDone : t.benefits.markUsed}
           </button>
         )}
       </td>
@@ -316,10 +336,37 @@ function PeriodState({ benefit, today, soon }: { benefit: CardBenefit; today: st
   const days = daysUntil(today, current.deadline);
   const deadline = shortDay(current.deadline);
   if (current.status === "used") {
+    const state =
+      benefit.tracking === "spend"
+        ? current.marked
+          ? t.benefits.markedEarned
+          : t.benefits.earned
+        : current.marked
+          ? t.benefits.markedUsed
+          : current.cents === null
+            ? t.benefits.done
+            : t.benefits.usedState;
     return (
       <span className="period-state used">
         <span aria-hidden="true">✓ </span>
-        {current.marked ? t.benefits.markedUsed : current.cents === null ? t.benefits.done : t.benefits.usedState}
+        {state}
+      </span>
+    );
+  }
+  if (benefit.tracking === "spend") {
+    // How far the card's purchases are toward the threshold, and until when they count.
+    return (
+      <span className="cell-stack">
+        <span>{t.benefits.spentOf(money(current.spent_cents ?? 0, { whole: true }), money(benefit.spend_cents, { whole: true }))}</span>
+        <small>{current.status === "missed" ? t.benefits.notReached : t.benefits.until(deadline, days)}</small>
+      </span>
+    );
+  }
+  if (benefit.tracking === "award") {
+    return (
+      <span className="cell-stack">
+        <span>{t.benefits.notUsedYet}</span>
+        <small className={soon ? "soon" : undefined}>{t.benefits.until(deadline, days)}</small>
       </span>
     );
   }

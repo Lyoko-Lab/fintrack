@@ -266,6 +266,9 @@ export interface TransactionEdit {
 
 export type Cadence = "monthly" | "quarterly" | "semiannual" | "annual" | "card_year";
 export type PeriodStatus = "used" | "open" | "upcoming" | "partial" | "missed";
+/** statement: credits on the statement; manual: never on the statement, so the user marks it; award: a free
+ * night or certificate the issuer deposits, marked once used; spend: earned once the card's purchases reach a threshold. */
+export type BenefitTracking = "statement" | "manual" | "award" | "spend";
 
 /** One period of a benefit: a month, a quarter, half a year, a year or a card year. Amounts are positive. */
 export interface BenefitPeriod {
@@ -275,7 +278,8 @@ export interface BenefitPeriod {
   cents: number | null; // null: something to do rather than money back
   used_cents: number | null;
   found_cents: number; // the statement credits found for it, before the cap
-  marked: boolean; // the user marked it used
+  spent_cents: number | null; // a reward for spending: the period's purchases so far
+  marked: boolean; // the user marked it used, or earned
   status: PeriodStatus;
 }
 
@@ -284,9 +288,10 @@ export interface CardBenefit {
   name: string;
   note: string;
   cadence: Cadence;
-  tracking: "statement" | "manual"; // manual: never on the statement, so the user marks it
+  tracking: BenefitTracking;
   enroll: boolean;
   ends: string | null;
+  spend_cents: number | null; // a reward for spending: the purchases in a period that earn it
   periods: BenefitPeriod[]; // this year's, or the current card year
   current: BenefitPeriod | null; // the one today is in
   value_cents: number;
@@ -336,7 +341,7 @@ export interface EndingBenefit {
   product_name: string;
   benefit_id: string;
   name: string;
-  tracking: "statement" | "manual";
+  tracking: BenefitTracking;
   period_start: string;
   deadline: string;
   days_left: number;

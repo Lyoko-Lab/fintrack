@@ -5,7 +5,11 @@ A credit card is matched to a product in benefit_catalog.py: the one the user ch
 the periods of this calendar year are laid out (for a benefit that renews on the account
 anniversary, the current card year), and a period's used amount is the statement credits found
 for it, up to the benefit's amount. A period the user marked used (benefit_marks) counts in full:
-that is how credits that never reach the statement, and things to do, are tracked.
+that is how credits that never reach the statement, things to do and awards (a free night, a
+companion certificate) are tracked. A reward for spending is earned once the card's purchases in
+the period reach its threshold, counted from the ledger the way issuers count them: purchases net
+of returns and credits, leaving out fees, interest, cash advances and payments to people. The
+user can mark it earned when the issuer counted differently.
 
 A statement credit is a benefit's when the user said so (transaction_overrides.benefit_id), else
 when it is money into the card, not a payment, that reads like the benefit's credit; the first of
@@ -38,6 +42,9 @@ MONTHS = {"monthly": 1, "quarterly": 3, "semiannual": 6, "annual": 12, "card_yea
 # A credit the matching didn't place, listed so the user can say whose it is: money back that the
 # bank calls a credit, or that landed in Cashback & credits. Refunds of purchases stay out.
 _LOOKS_LIKE_CREDIT = re.compile(r"\bcredits?\b|\bstatement\b|\breimburse", re.I)
+# What doesn't count as a purchase toward a spending threshold: fees and interest, cash advances,
+# and payments to people.
+_NOT_PURCHASES = ("fees.", "other.cash", "other.p2p")
 
 
 class InvalidBenefit(ValueError):
@@ -112,6 +119,15 @@ def periods(benefit: Benefit, today: date, card_year_month: int = 1) -> list[Per
     return result
 
 
+def purchases(txns: list[Txn], start: date, end: date) -> int:
+    """The card's purchases from start to end, net of returns and credits: what a spending threshold counts."""
+    total = 0
+    for t in txns:
+        if start <= t.day <= end and t.flow_type == "expense" and not (t.category_id or "").startswith(_NOT_PURCHASES):
+            total -= t.cents
+    return max(total, 0)
+
+
 def product_of(account: sqlite3.Row | dict[str, Any]) -> tuple[CardProduct | None, CardProduct | None]:
     """The card's product (None for a card with nothing to track) and the product its names show."""
     detected = detect_product(account["institution_name"], [account["official_name"], account["bank_name"], account["nickname"]])
@@ -168,9 +184,8 @@ def card_year_month(account: sqlite3.Row | dict[str, Any], txns: list[Txn], toda
     return 1, "assumed"
 
 
-def _status(period: Period, used: int | None, marked: bool, today: date) -> str:
-    """used, open (the period running now), upcoming, partial or missed (one that is over)."""
-    full = marked if period.cents is None else used is not None and used >= period.cents
+def _status(period: Period, full: bool, used: int | None, today: date) -> str:
+    """used (or earned), open (the period running now), upcoming, partial or missed (one that is over)."""
     if full:
         return "used"
     if period.start > today:
@@ -180,13 +195,20 @@ def _status(period: Period, used: int | None, marked: bool, today: date) -> str:
     return "partial" if used else "missed"
 
 
-def _benefit(account_id: int, benefit: Benefit, spans: list[Period], credits: list[Credit],
+def _benefit(account_id: int, benefit: Benefit, spans: list[Period], credits: list[Credit], txns: list[Txn],
              marks: set[tuple[int, str, str]], today: date) -> dict[str, Any]:  # fmt: skip
     rows = []
     for period in spans:
         found = sum(c.txn.cents for c in credits if c.benefit is benefit and period.start <= c.day <= period.end)
         marked = (account_id, benefit.id, period.start.isoformat()) in marks
         used = None if period.cents is None else period.cents if marked else min(found, period.cents)
+        spent = None if benefit.spend is None else purchases(txns, period.start, period.end)
+        if spent is not None and benefit.spend is not None:
+            full = marked or spent >= benefit.spend  # earned
+        elif used is not None and period.cents is not None:
+            full = used >= period.cents
+        else:
+            full = marked  # something to do, or an award to use
         rows.append(
             {
                 "start": period.start.isoformat(),
@@ -195,8 +217,9 @@ def _benefit(account_id: int, benefit: Benefit, spans: list[Period], credits: li
                 "cents": period.cents,
                 "used_cents": used,
                 "found_cents": found,
+                "spent_cents": spent,  # a reward for spending: the period's purchases so far
                 "marked": marked,
-                "status": _status(period, used, marked, today),
+                "status": _status(period, full, used, today),
             }
         )
     left = [row for row in rows if row["status"] in ("open", "upcoming") and row["cents"] is not None]
@@ -210,6 +233,7 @@ def _benefit(account_id: int, benefit: Benefit, spans: list[Period], credits: li
         "tracking": benefit.tracking,
         "enroll": benefit.enroll,
         "ends": benefit.ends.isoformat() if benefit.ends else None,
+        "spend_cents": benefit.spend,  # a reward for spending: the purchases that earn it
         "periods": rows,
         "current": current,
         "value_cents": sum(row["cents"] or 0 for row in rows),
@@ -237,7 +261,7 @@ def _card(account: sqlite3.Row, product: CardProduct, detected: CardProduct | No
     spans = {benefit.id: periods(benefit, today, month) for benefit in product.benefits}
     credits, others = match_credits(product, txns)
     benefits = [
-        _benefit(account["id"], benefit, spans[benefit.id], credits, marks, today)
+        _benefit(account["id"], benefit, spans[benefit.id], credits, txns, marks, today)
         for benefit in product.benefits
         if spans[benefit.id]
     ]
@@ -327,10 +351,12 @@ def report(conn: sqlite3.Connection, today: date) -> dict[str, Any]:
         else:
             cards.append(_card(account, product, detected, txns.get(account["id"], []), marks, today))
     counted = [card for card in cards if not card["excluded"]]
+    # The page is only as current as the least recently checked of the cards it shows.
+    as_of = min((BY_ID[card["product_id"]].as_of for card in cards), default=AS_OF)
     return {
         "today": today.isoformat(),
         "year": today.year,
-        "as_of": AS_OF.isoformat(),
+        "as_of": as_of.isoformat(),
         "products": [
             {"id": product.id, "issuer": product.issuer, "name": product.name, "benefits": len(product.benefits)}
             for product in CATALOG
@@ -348,7 +374,8 @@ def ending(cards: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
     for card in cards:
         for benefit in card["benefits"]:
             current = benefit["current"]
-            if current is None or current["status"] != "open":
+            # A reward for spending is earned or not; there's nothing about it to use up before it ends.
+            if current is None or current["status"] != "open" or benefit["tracking"] == "spend":
                 continue
             days_left = (date.fromisoformat(current["deadline"]) - today).days
             if days_left > REMIND_DAYS[benefit["cadence"]]:

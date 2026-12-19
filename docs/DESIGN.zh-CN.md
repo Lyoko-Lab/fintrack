@@ -136,13 +136,14 @@ Plaid 的分类只能作为参考。Sandbox 实测中，`Sweetgreen inc payroll 
 
 ### 信用卡权益（`benefits.py`、`benefit_catalog.py`）
 
-- **权益目录写在代码里**：Fintrack 认识的每种卡和它的权益：每期金额，多久重置一次（每月、每季度、每半年、每自然年，或从开卡周年起算的每个卡年），是以账单抵扣返还还是根本不上账单（Uber Cash、DoorDash 和 Lyft 优惠），是否需要先登记，以及何时开始或结束（Platinum Card 的 Saks 抵扣已于 2026 年 6 月 30 日结束）。目录包括 American Express 的 Platinum、Gold、Green、Blue Cash Preferred 和 Blue Cash Everyday；Chase 的 Sapphire Reserve、Sapphire Preferred、Freedom Flex、Freedom 和 Freedom Unlimited；Bank of America 的 Premium Rewards、Premium Rewards Elite、Customized Cash、Unlimited Cash 和 Travel Rewards。发卡行会调整权益，所以目录注明日期（2026 年 11 月 26 日），靠手动更新。联名卡和商务卡暂未收录。
+- **权益目录写在代码里**：Fintrack 认识的每种卡和它的权益：每期金额，多久重置一次，怎样追踪，是否需要先登记，以及何时开始或结束（Platinum Card 的 Saks 抵扣已于 2026 年 6 月 30 日结束）。权益按发卡行规定的周期重置：每月、每季度、每半年、每个自然年，或从开卡周年起算的每个卡年；同一张卡可以两种都有，比如 Sapphire Reserve 的旅行抵扣按卡年重置，其他抵扣按自然年。追踪方式有四种：账单抵扣，从账单上识别；不上账单的抵扣（Uber Cash、TravelBank 现金、DoorDash 和 Lyft 优惠）或要做的事，由用户标记；发卡行每个卡年发放的奖励（免费房晚、同伴机票券、折扣码），用户用过后标记；消费达标奖励（比如自然年内这张卡消费满 $15,000 后的免费房晚），从账本计算。
+- **收录的卡**：American Express 的 Platinum、Gold、Green、Blue Cash Preferred 和 Blue Cash Everyday，以及它的 Hilton Honors（Aspire、Surpass、Business 和免年费卡）、Marriott Bonvoy（Brilliant、Bevy 和 Business）和 Delta SkyMiles（Reserve、Platinum 和 Gold）联名卡；Chase 的 Sapphire Reserve、Sapphire Preferred、Freedom Flex、Freedom 和 Freedom Unlimited，以及它的 Marriott Bonvoy（Boundless、Bountiful 和 Bold）、IHG One Rewards（Premier Select、Premier、Traveler 和 Business）、World of Hyatt（含商务卡）、United（Club、Club Business、Business、Quest、Explorer 和 Gateway）和 Southwest（Priority、Premier、Plus、Premier Business 和 Performance Business）联名卡；Bank of America 的 Premium Rewards、Premium Rewards Elite、Atmos Rewards Ascent、Customized Cash、Unlimited Cash 和 Travel Rewards：共 46 种。发卡行会调整权益，所以每种卡都注明最近一次对照发卡行官网核对条款的日期（联名卡和 Sapphire Reserve 是 2026 年 12 月 19 日，其余是 2026 年 11 月 26 日），页面显示所列各卡中最早的日期。目录靠手动更新。其他商务卡（包括 Delta 的商务卡）暂未收录。
 - **是哪种卡**：根据发卡行和账户名称（官方名称、名称和用户起的备注名）自动识别；名称里有同样字样的商务卡和联名卡不会被误认。用户也可以在权益页自己选卡种，或者说明这张卡没有要追踪的权益。选择存为账户设置（`account_settings.card_product`）。
-- **周期**：每项权益取本自然年的各期。按卡年重置的权益取今天所在的卡年，起始月份依次取：用户设置的月份、近 400 天里最近一笔年费入账的月份、1 月；用到 1 月时页面会请用户补上月份。
+- **周期**：每项权益取本自然年的各期。按卡年重置的权益取今天所在的卡年，起始月份依次取：用户设置的月份、近 400 天里最近一笔年费入账的月份、1 月；用到 1 月时页面会请用户补上月份。卡年和自然年对不上，所以页面会写出卡年的起止日期。
 - **账单抵扣**：转入信用卡、又不是还款的钱，计入这张卡第一项模式匹配的权益。发卡行都没有公开抵扣在账单上怎么写，所以模式是品牌名加上 "credit" 一词，同一家店的退货退款不会被算进去。抵扣可能在消费几天甚至几周后才入账：权益列出了商户的，抵扣计入它之前 90 天内、这张卡上最近一笔还没被别的抵扣认领的该商户消费所在的周期。所以 9 月消费、10 月入账的抵扣算在第三季度。
-- **已用、剩余和过期**：一期的已用金额是它的抵扣之和，以权益金额为上限。用户标记为已用的周期按全额算（`benefit_marks`）：不上账单的权益靠这个追踪，要做的事也是，比如 Freedom Flex 每季度的 5% 类别要在该季度最后一个月的 14 日前激活。剩余是当期和之后各期还没用的部分。过期是已结束的周期没用掉的部分，只对账单抵扣计算：没人标记的某个月的 Uber Cash，很可能其实用过了。
+- **已用、剩余和过期**：一期的已用金额是它的抵扣之和，以权益金额为上限。用户标记为已用的周期按全额算（`benefit_marks`）：不上账单的权益靠这个追踪，要做的事也是，比如 Freedom Flex 每季度的 5% 类别要在该季度最后一个月的 14 日前激活。剩余是当期和之后各期还没用的部分。过期是已结束的周期没用掉的部分，只对账单抵扣计算：没人标记的某个月的 Uber Cash，很可能其实用过了。消费达标奖励在这张卡本期的消费达到门槛时算作达成，按发卡行的算法计算：消费扣除退货和抵扣，不算手续费、利息、取现和个人转账。发卡行算出的不一样时，用户可以手动标记为已达成。奖励和消费达标奖励没有金额，所以不计入合计。
 - **纠正**：像账单抵扣（写着 credit，或被归入「返现与账单抵扣」）却没对上任何权益的入账，列在卡片下方，用户可以指明它属于哪项权益，或者说明它不是权益抵扣；已识别的抵扣也可以这样改。这是对交易的修改（`transaction_overrides.benefit_id`），所以交易正式入账或被重发时会跟着走。
-- **提醒**：总览列出即将到期、还有剩余的权益：每月的最后 7 天、每季度的最后 21 天、每半年、每年或每个卡年的最后 45 天；要做的事按截止日同样提前。不计入统计的卡，不进入提醒，也不计入权益页的合计。
+- **提醒**：总览列出即将到期、还有剩余的权益：每月的最后 7 天、每季度的最后 21 天、每半年、每年或每个卡年的最后 45 天；要做的事按截止日同样提前；发卡行发放的奖励在卡年结束前 45 天提醒（免费房晚通常更久，发放后一年才过期）。消费达标奖励不提醒：只有达成和没达成两种。不计入统计的卡，不进入提醒，也不计入权益页的合计。
 
 ## 7. Claude 分类与 Ask Fintrack（Phase 3）
 
@@ -205,4 +206,5 @@ Claude Code 读到的内容都会发送给 Anthropic，所以开发时只接触�
 - [x] 版本发布（2026-11-07）：推送版本标签后由 CI 发布 GitHub Release；`fintrack update` 可安装最新稳定版、指定版本或开发版
 - [x] 现金流预测（2026-11-14）：根据固定收支、日常开销和信用卡账单，预测未来两个月的净现金头寸和存款余额
 - [x] 信用卡权益（2026-11-26）：收录 American Express、Chase 和 Bank of America 共 15 种卡的权益目录，识别账单抵扣并按周期计入，手动标记已用，权益页和总览上的到期提醒
+- [x] 联名卡权益（2026-12-19）：共 46 种卡，加入三家发卡行的酒店和航空联名卡；免费房晚、各类券和消费达标奖励与账单抵扣一起追踪；页面注明每项权益按自然年还是卡年
 - [ ] 之后：识别订阅和周期扣费、异常交易提醒、预算、投资账户、联名卡和商务卡的权益、用户自己添加的权益

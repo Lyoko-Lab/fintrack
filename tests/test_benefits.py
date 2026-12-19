@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,7 +13,7 @@ from plaid_fakes import FakePlaid
 
 from fintrack.account_settings import InvalidSetting, edit_account
 from fintrack.app import create_app
-from fintrack.benefit_catalog import BY_ID, detect_product
+from fintrack.benefit_catalog import AS_OF, BY_ID, CATALOG, detect_product
 from fintrack.benefits import InvalidBenefit, mark, periods, report
 from fintrack.config import Settings
 from fintrack.edits import edit_transaction
@@ -42,13 +44,48 @@ def statuses(item: dict[str, Any]) -> list[str]:
     [
         ("American Express", ["Platinum Card®"], "amex_platinum"),
         ("American Express", ["Business Platinum Card®"], None),
-        ("American Express", ["Delta SkyMiles® Platinum Card"], None),
+        ("American Express", ["Delta SkyMiles® Platinum Card"], "amex_delta_platinum"),
+        ("American Express", ["Delta SkyMiles® Platinum Business Card"], None),
+        ("American Express", ["Delta SkyMiles® Reserve Card"], "amex_delta_reserve"),
+        ("American Express", ["Delta SkyMiles® Gold Card"], "amex_delta_gold"),
         ("American Express", ["American Express® Gold Card"], "amex_gold"),
+        ("American Express", ["Hilton Honors Aspire Card"], "amex_hilton_aspire"),
+        ("American Express", ["Hilton Honors Surpass® Card"], "amex_hilton_surpass"),
+        ("American Express", ["Hilton Honors Business Card"], "amex_hilton_business"),
+        ("American Express", ["Hilton Honors Card"], "amex_hilton_honors"),
+        ("American Express", ["Marriott Bonvoy Brilliant®"], "amex_marriott_brilliant"),
+        ("American Express", ["Marriott Bonvoy Bevy™"], "amex_marriott_bevy"),
+        ("American Express", ["Marriott Bonvoy Business®"], "amex_marriott_business"),
         ("Chase", ["CREDIT CARD", "Chase Sapphire Reserve"], "chase_sapphire_reserve"),
+        ("Chase", ["Sapphire Reserve for Business"], None),
         ("Chase", ["Chase Freedom"], "chase_freedom"),
         ("Chase", ["Freedom Unlimited"], "chase_freedom_unlimited"),
+        ("Chase", ["CREDIT CARD", "Marriott Bonvoy Boundless"], "chase_marriott_boundless"),
+        ("Chase", ["Marriott Bonvoy Bountiful"], "chase_marriott_bountiful"),
+        ("Chase", ["Marriott Bonvoy Bold"], "chase_marriott_bold"),
+        ("Chase", ["IHG One Rewards Premier Select"], "chase_ihg_premier_select"),
+        ("Chase", ["IHG® One Rewards Premier"], "chase_ihg_premier"),
+        ("Chase", ["IHG One Rewards Premier Business"], "chase_ihg_business"),
+        ("Chase", ["IHG One Rewards Traveler"], "chase_ihg_traveler"),
+        ("Chase", ["World of Hyatt"], "chase_hyatt"),
+        ("Chase", ["World of Hyatt Business"], "chase_hyatt_business"),
+        ("Chase", ["United Club Infinite"], "chase_united_club"),
+        ("Chase", ["United Club Business"], "chase_united_club_business"),
+        ("Chase", ["United Business"], "chase_united_business"),
+        ("Chase", ["United MileagePlus Explorer"], "chase_united_explorer"),
+        ("Chase", ["United Quest"], "chase_united_quest"),
+        ("Chase", ["United Gateway"], "chase_united_gateway"),
+        ("Chase", ["Southwest Rapid Rewards® Premier Business"], "chase_southwest_premier_business"),
+        ("Chase", ["Southwest Rapid Rewards® Premier"], "chase_southwest_premier"),
+        ("Chase", ["Southwest Rapid Rewards® Priority"], "chase_southwest_priority"),
+        ("Chase", ["Southwest Rapid Rewards® Plus"], "chase_southwest_plus"),
+        ("Chase", ["Southwest Rapid Rewards® Performance Business"], "chase_southwest_performance_business"),
+        ("Chase", ["Ink Business Premier"], None),  # not IHG's or Southwest's Premier
         ("Bank of America", ["Premium Rewards Elite"], "boa_premium_rewards_elite"),
         ("Bank of America", ["Bank of America Premium Rewards Visa Signature"], "boa_premium_rewards"),
+        ("Bank of America", ["Alaska Airlines Visa Signature"], "boa_atmos_ascent"),
+        ("Bank of America", ["Atmos Rewards Ascent Visa Signature"], "boa_atmos_ascent"),
+        ("Bank of America", ["Atmos Rewards Summit Visa Infinite"], None),
         ("Capital One", ["Platinum"], None),  # not an issuer Fintrack knows
     ],
 )
@@ -274,3 +311,130 @@ def test_benefits_through_the_api(settings: Settings, plaid: FakePlaid, db: sqli
     assert api.patch(f"/api/accounts/{platinum}", json={"card_product": "bogus"}).status_code == 422
     edited = api.patch(f"/api/accounts/{platinum}", json={"card_year_month": 4}).json()
     assert (edited["card_product"], edited["card_year_month"]) == (None, 4)
+
+
+def test_the_catalog_is_consistent():
+    ids = [benefit.id for product in CATALOG for benefit in product.benefits]
+    assert len(ids) == len(set(ids)) and len(BY_ID) == len(CATALOG)
+    for product in CATALOG:
+        assert product.as_of <= AS_OF, product.id
+        for b in product.benefits:
+            assert b.note, b.id
+            if b.tracking == "spend":
+                assert b.spend and b.cents is None, b.id
+            elif b.tracking == "award":
+                assert b.cents is None and b.spend is None, b.id
+            elif b.tracking == "statement":
+                assert b.credit is not None and b.cents, b.id
+
+
+def test_every_benefit_has_a_chinese_name_and_note():
+    text = (Path(__file__).resolve().parents[1] / "web" / "src" / "i18n" / "zh.ts").read_text()
+
+    def keys(block: str) -> set[str]:
+        body = text.split(f"\n  {block}: {{", 1)[1].split("\n  },", 1)[0]
+        return set(re.findall(r'^\s+"([a-z0-9_.]+)":', body, re.M))
+
+    ids = {benefit.id for product in CATALOG for benefit in product.benefits}
+    assert ids - keys("benefitNames") == set()
+    assert ids - keys("benefitNotes") == set()
+
+
+def test_cobranded_benefits_follow_the_issuers_cycles():
+    surpass = periods(benefit("amex_hilton_surpass", "hilton"), TODAY)
+    assert [(p.start.month, p.cents) for p in surpass] == [(1, 5_000), (4, 5_000), (7, 5_000), (10, 5_000)]
+    assert [p.start.month for p in periods(benefit("amex_hilton_aspire", "resort"), TODAY)] == [1, 7]
+    # Free nights renew on the account anniversary; spending thresholds count the calendar year.
+    night = periods(benefit("amex_hilton_aspire", "free_night"), TODAY, 5)
+    assert [(p.start, p.end) for p in night] == [(date(2026, 5, 1), date(2027, 4, 30))]
+    assert [(p.start, p.end) for p in periods(benefit("amex_hilton_aspire", "free_night_30k"), TODAY, 5)] == [
+        (date(2026, 1, 1), date(2026, 12, 31))
+    ]
+    # Boundless's airline credit covered the two halves of 2026.
+    airline = benefit("chase_marriott_boundless", "airline")
+    assert [p.start.month for p in periods(airline, TODAY)] == [1, 7]
+    assert periods(airline, date(2027, 2, 1)) == []
+    assert [p.cents for p in periods(benefit("chase_united_quest", "rideshare"), TODAY)][-2:] == [800, 1_200]
+    # Of the Sapphire Reserve's benefits, only the travel credit goes by the card year.
+    assert [b.key for b in BY_ID["chase_sapphire_reserve"].benefits if b.cadence == "card_year"] == ["travel"]
+
+
+def test_a_reward_for_spending_counts_the_cards_purchases(db: sqlite3.Connection):
+    card = add_account(db, "Hilton Honors Surpass® Card", "credit", institution="American Express")
+    add_txn(db, card, -1_200_000, "2026-03-15", "UNITED AIRLINES", pfc="TRAVEL_FLIGHTS")
+    add_txn(db, card, -350_000, "2026-11-20", "HILTON GARDEN INN", pfc="TRAVEL_LODGING")
+    add_txn(db, card, 60_000, "2026-11-22", "UNITED AIRLINES", pfc="TRAVEL_FLIGHTS")  # a return comes off
+    add_txn(db, card, -2_134, "2026-11-25", "INTEREST CHARGE ON PURCHASES", pfc="BANK_FEES_INTEREST_CHARGE")
+    add_txn(db, card, 800_000, "2026-11-02", "ONLINE PAYMENT - THANK YOU")  # paying the card is no purchase
+    add_txn(db, card, -900_000, "2025-12-30", "UNITED AIRLINES", pfc="TRAVEL_FLIGHTS")  # last calendar year
+    enrich_all(db)
+
+    night = benefit_of(card_of(report(db, TODAY), card), "free_night")
+    assert (night["tracking"], night["spend_cents"], night["value_cents"]) == ("spend", 1_500_000, 0)
+    assert [(p["spent_cents"], p["status"]) for p in night["periods"]] == [(1_490_000, "open")]
+    assert report(db, TODAY)["ending"] == [
+        item for item in report(db, TODAY)["ending"] if not item["benefit_id"].endswith(".free_night")
+    ]  # nothing to remind of: it's earned or not
+
+    add_txn(db, card, -10_000, "2026-11-26", "HILTON GARDEN INN", pfc="TRAVEL_LODGING")
+    enrich_all(db)
+    assert benefit_of(card_of(report(db, TODAY), card), "free_night")["current"]["status"] == "used"  # earned
+
+
+def test_a_reward_for_spending_can_be_marked_earned(db: sqlite3.Connection):
+    card = add_account(db, "Marriott Bonvoy Bevy™", "credit", institution="American Express")
+    mark(db, card, "amex_marriott_bevy.free_night", date(2026, 1, 1), True)  # the issuer counted more
+    night = benefit_of(card_of(report(db, TODAY), card), "free_night")
+    assert (night["current"]["spent_cents"], night["current"]["marked"], night["current"]["status"]) == (0, True, "used")
+
+
+def test_a_reward_for_spending_in_the_card_year(db: sqlite3.Connection):
+    card = add_account(db, "Atmos Rewards Ascent Visa Signature", "credit", institution="Bank of America")
+    edit_account(db, card, {"card_year_month": 3})
+    add_txn(db, card, -400_000, "2026-02-10", "ALASKA AIRLINES", pfc="TRAVEL_FLIGHTS")  # the card year before
+    add_txn(db, card, -450_000, "2026-03-05", "ALASKA AIRLINES", pfc="TRAVEL_FLIGHTS")
+    add_txn(db, card, -200_000, "2026-11-01", "WHOLE FOODS MARKET", pfc="FOOD_AND_DRINK_GROCERIES")
+    enrich_all(db)
+
+    fare = benefit_of(card_of(report(db, TODAY), card), "companion")
+    assert [(p["start"], p["end"], p["spent_cents"], p["status"]) for p in fare["periods"]] == [
+        ("2026-03-01", "2027-02-28", 650_000, "used")
+    ]
+
+
+def test_an_award_is_reminded_of_until_it_is_marked_used(db: sqlite3.Connection):
+    card = add_account(db, "Hilton Honors Aspire Card", "credit", institution="American Express")
+    edit_account(db, card, {"card_year_month": 1})
+    day = date(2026, 12, 1)
+
+    night = benefit_of(card_of(report(db, day), card), "free_night")
+    assert (night["tracking"], night["current"]["status"], night["current"]["deadline"]) == ("award", "open", "2026-12-31")
+    reminded = {item["benefit_id"].split(".", 1)[1] for item in report(db, day)["ending"]}
+    assert "free_night" in reminded and not reminded & {"free_night_30k", "free_night_60k"}
+
+    mark(db, card, "amex_hilton_aspire.free_night", date(2026, 1, 1), True)
+    assert benefit_of(card_of(report(db, day), card), "free_night")["current"]["status"] == "used"
+
+
+def test_the_credits_of_cobranded_cards_are_told_apart(db: sqlite3.Connection):
+    aspire = add_account(db, "Hilton Honors Aspire Card", "credit", institution="American Express")
+    add_txn(db, aspire, 20_000, "2026-07-20", "HILTON RESORT CREDIT")
+    add_txn(db, aspire, 5_000, "2026-08-04", "AMEX HILTON ASPIRE FLIGHT CREDIT")  # Hilton's name, but the flight credit
+    add_txn(db, aspire, 21_900, "2026-02-01", "CLEAR PLUS CREDIT")
+    reserve = add_account(db, "Delta SkyMiles® Reserve Card", "credit", institution="American Express")
+    add_txn(db, reserve, 15_000, "2026-06-01", "DELTA STAYS CREDIT")
+    add_txn(db, reserve, 1_000, "2026-11-03", "DELTA RIDESHARE CREDIT")
+    add_txn(db, reserve, 2_000, "2026-11-04", "AMEX RESY CREDIT")
+    enrich_all(db)
+
+    result = report(db, TODAY)
+    found = {c["date"]: c["benefit_id"].split(".", 1)[1] for account in (aspire, reserve) for c in card_of(result, account)["credits"]}
+    assert found == {"2026-07-20": "resort", "2026-08-04": "flight", "2026-02-01": "clear",
+                     "2026-06-01": "stays", "2026-11-03": "rideshare", "2026-11-04": "resy"}  # fmt: skip
+
+
+def test_the_page_is_dated_by_its_least_recently_checked_card(db: sqlite3.Connection):
+    add_account(db, "Hilton Honors Surpass® Card", "credit", institution="American Express")
+    assert report(db, TODAY)["as_of"] == "2026-12-19"
+    add_account(db, "Platinum Card®", "credit", institution="American Express")
+    assert report(db, TODAY)["as_of"] == "2026-11-26"

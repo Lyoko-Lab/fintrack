@@ -6,6 +6,11 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## Unreleased
 
+- The Benefits page knows the co-branded cards: American Express's Hilton Honors, Marriott Bonvoy and Delta SkyMiles cards; Chase's Marriott Bonvoy, IHG One Rewards, World of Hyatt, United and Southwest cards; and Bank of America's Atmos Rewards Ascent. That makes 46 cards, the new ones checked against the issuers' own pages on December 19, 2026.
+- Free nights, companion certificates and promo codes that an issuer deposits each card year are tracked: mark one used, and the Overview reminds you of one still unused before its card year ends.
+- Rewards for spending, such as a free night once a card's purchases reach $15,000 in a calendar year, show how far the card's purchases have come, counted as the issuer counts them. You can mark one earned if the issuer counted otherwise.
+- The Benefits page says whether a benefit renews each calendar year or each card year, and gives the card year's dates. The Sapphire Reserve's travel credit, for one, goes by the card year, while its other credits go by the calendar.
+
 ## 0.5.0 - 2026-12-19
 
 - A Benefits page for credit card benefits. For the American Express, Chase and Bank of America cards Fintrack knows (15 of them, as of November 26, 2026), it shows each statement credit and perk: how much of this year's you have used, what is left in this period and until when, and what expired unused. Credits are recognized on your statements and counted in the period of the purchase they pay back. Benefits that never reach the statement, such as Uber Cash, and Freedom Flex's quarterly activation are marked used by hand. You can choose which card a card is, when its card year starts, and which benefit a credit counts toward.

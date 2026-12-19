@@ -62,6 +62,7 @@ function EndingBenefits() {
         {ending.slice(0, BENEFITS_SHOWN).map((item) => {
           const name = benefitName({ id: item.benefit_id, name: item.name });
           const day = shortDay(item.deadline);
+          const award = item.tracking === "award"; // a free night or certificate, which lasts the card year
           return (
             <li key={`${item.account_id}:${item.benefit_id}`}>
               <span className="cell-stack">
@@ -74,7 +75,11 @@ function EndingBenefits() {
               <span className="cell-stack num">
                 {item.left_cents !== null && <span>{money(item.left_cents)}</span>}
                 <small className={item.days_left <= 3 ? "soon" : undefined}>
-                  {item.left_cents === null ? t.overview.benefitDue(day, item.days_left) : t.overview.benefitEnds(day, item.days_left)}
+                  {award
+                    ? t.overview.benefitUnused(day, item.days_left)
+                    : item.left_cents === null
+                      ? t.overview.benefitDue(day, item.days_left)
+                      : t.overview.benefitEnds(day, item.days_left)}
                 </small>
               </span>
               <button
@@ -86,7 +91,7 @@ function EndingBenefits() {
                   mark.mutate({ account_id: item.account_id, benefit_id: item.benefit_id, period_start: item.period_start, used: true })
                 }
               >
-                {item.left_cents === null ? t.benefits.markDone : t.benefits.markUsed}
+                {item.left_cents === null && !award ? t.benefits.markDone : t.benefits.markUsed}
               </button>
             </li>
           );

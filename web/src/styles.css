@@ -1846,6 +1846,10 @@ button.cal-cell:hover:not(:disabled) {
   background: var(--accent-soft);
 }
 
+.period-cell.open.progress {
+  background: linear-gradient(to right, var(--accent) var(--progress), var(--accent-soft) var(--progress));
+}
+
 .period-cell.missed,
 .period-cell.missed:hover:not(:disabled) {
   background: color-mix(in srgb, var(--bad) 40%, var(--surface-sunken));
