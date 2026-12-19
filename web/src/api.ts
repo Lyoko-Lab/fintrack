@@ -279,7 +279,8 @@ export interface BenefitPeriod {
   used_cents: number | null;
   found_cents: number; // the statement credits found for it, before the cap
   spent_cents: number | null; // a reward for spending: the period's purchases so far
-  marked: boolean; // the user marked it used, or earned
+  marked: boolean | null; // the user's say: used (or earned), not used, or null to go by the transactions
+  seen: BenefitCredit | null; // a credit spent at checkout: the purchase it came off, which shows it used
   status: PeriodStatus;
 }
 
@@ -292,6 +293,8 @@ export interface CardBenefit {
   enroll: boolean;
   ends: string | null;
   spend_cents: number | null; // a reward for spending: the purchases in a period that earn it
+  from_purchases: boolean; // a credit spent at checkout: a period with a purchase from its merchants counts as used
+  any_card: boolean; // ...a purchase on any of the issuer's cards, not only this one
   periods: BenefitPeriod[]; // this year's, or the current card year
   current: BenefitPeriod | null; // the one today is in
   value_cents: number;

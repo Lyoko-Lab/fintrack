@@ -1,12 +1,15 @@
 import type { CSSProperties } from "react";
 import type { BenefitPeriod, CardBenefit } from "../api";
-import { money, rangeLabel } from "../format";
+import { money, rangeLabel, shortDay } from "../format";
 import { messages, useI18n } from "../i18n";
 
-/** How a period looks: what the server says, except that a hand-marked benefit or an award nobody marked isn't "missed". */
+/**
+ * How a period looks: what the server says, except that a credit that never reaches the statement, or
+ * an award, isn't "missed" unless the user said it went unused.
+ */
 export function shownStatus(benefit: CardBenefit, period: BenefitPeriod): string {
   const marksOnly = benefit.tracking === "manual" || benefit.tracking === "award";
-  return marksOnly && period.status === "missed" ? "unmarked" : period.status;
+  return marksOnly && period.status === "missed" && period.marked !== false ? "unmarked" : period.status;
 }
 
 /** A period by name: "November 2026", "Q4 2026", "July–December 2026", "2026", or the card year's dates. */
@@ -46,7 +49,9 @@ function statusText(benefit: CardBenefit, period: BenefitPeriod): string {
   }
   switch (shownStatus(benefit, period)) {
     case "used":
-      return period.marked ? words.marked : cents === null ? words.done : words.used(money(used));
+      if (period.marked) return words.marked;
+      if (period.seen) return words.seen(period.seen.name ?? "", shortDay(period.seen.date));
+      return cents === null ? words.done : words.used(money(used));
     case "partial":
       return words.partial(money(used), money(cents));
     case "open":
@@ -55,7 +60,7 @@ function statusText(benefit: CardBenefit, period: BenefitPeriod): string {
     case "upcoming":
       return words.upcoming;
     case "missed":
-      return cents === null ? words.notDone : words.missed;
+      return period.marked === false ? words.markedUnused : cents === null ? words.notDone : words.missed;
     default:
       return words.unmarked;
   }
@@ -63,8 +68,8 @@ function statusText(benefit: CardBenefit, period: BenefitPeriod): string {
 
 /**
  * A benefit's periods this year as a row of cells, one per month, quarter, half or year, shaded by
- * how much of each was used. Each cell names its period and state, and clicking one marks it used
- * (or takes the mark back), for credits that never reach the statement.
+ * how much of each was used. Each cell names its period and state, and clicking one says it was used,
+ * or wasn't: for credits that never reach the statement, and for a purchase that showed one used wrongly.
  */
 export function PeriodStrip({
   benefit,
@@ -80,7 +85,16 @@ export function PeriodStrip({
     <span className="period-strip" style={{ "--periods": benefit.periods.length } as CSSProperties}>
       {benefit.periods.map((period) => {
         const label = t.benefits.period(periodName(benefit, period), statusText(benefit, period));
-        const hint = benefit.tracking === "spend" ? t.benefits.toggleEarnedHint : t.benefits.toggleHint;
+        // Credits that filled a period, or purchases that earned it, leave nothing to say.
+        const filled = period.status === "used" && !period.marked && !period.seen;
+        const hint =
+          period.marked === null && period.seen
+            ? t.benefits.toggleSeenHint
+            : period.marked === false
+              ? t.benefits.toggleUnusedHint
+              : benefit.tracking === "spend"
+                ? t.benefits.toggleEarnedHint
+                : t.benefits.toggleHint;
         // A reward for spending fills with the purchases made toward it.
         const progress =
           benefit.tracking === "spend" && benefit.spend_cents && period.status === "open"
@@ -93,9 +107,9 @@ export function PeriodStrip({
             className={`period-cell ${shownStatus(benefit, period)}${period.marked ? " marked" : ""}${progress === null ? "" : " progress"}`}
             style={progress === null ? undefined : ({ "--progress": `${Math.round(progress * 100)}%` } as CSSProperties)}
             aria-label={label}
-            aria-pressed={period.marked}
-            title={period.status === "upcoming" ? label : `${label}. ${hint}`}
-            disabled={disabled || period.status === "upcoming"}
+            aria-pressed={period.status === "used"}
+            title={period.status === "upcoming" || filled ? label : t.benefits.withHint(label, hint)}
+            disabled={disabled || period.status === "upcoming" || filled}
             onClick={() => onToggle(period)}
           />
         );

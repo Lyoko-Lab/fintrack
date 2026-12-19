@@ -72,15 +72,17 @@ CARD_PRODUCTS = {
     "hotel": "amex_hilton_aspire",  # statement credits, a free night each card year, and free nights for spending
 }
 # Benefits marked used by hand in this year's past periods, but for the ones starting in the months
-# listed: credits that never reach a statement (Uber Cash, DoorDash, Lyft), and Freedom Flex's
-# quarterly activation. (card, benefit) → (months between periods, months left unmarked)
+# listed: credits that never reach a statement and that no purchase shows (DoorDash promos are
+# chosen at checkout), and Freedom Flex's quarterly activation. Uber Cash and the Lyft credit show
+# in the Uber Eats orders and Lyft rides. (card, benefit) → (months between periods, months left unmarked)
 MARKED = {
-    ("online", "amex_platinum.uber_cash"): (1, (3, 7)),
-    ("spare", "amex_gold.uber_cash"): (1, (5,)),
     ("travel", "chase_sapphire_reserve.doordash"): (1, (2, 6)),
-    ("travel", "chase_sapphire_reserve.lyft"): (1, (4, 5, 6)),
     ("dining", "chase_freedom_flex.categories"): (3, (4,)),
 }
+# What the user said about months of Uber Cash: March's was used on a ride it paid in full, so no
+# purchase shows it; October's Platinum Uber Cash wasn't, though the Gold's Uber Eats order would
+# say so. (card, benefit, month, used)
+SAID = [("spare", "amex_gold.uber_cash", 3, 1), ("online", "amex_platinum.uber_cash", 10, 0)]
 
 Row = tuple[str, int, date, str, str | None, str | None]
 # account key, statement date, amount owed, minimum payment, due date, last payment (cents, date)
@@ -179,6 +181,9 @@ def generate(today: date, rng: random.Random) -> tuple[list[Row], list[Statement
             if month not in (4, 9):
                 add("spare", -rng.randint(1_400, 3_200), first.replace(day=12), "GRUBHUB*ORDER", "Grubhub", "FOOD_AND_DRINK_RESTAURANT")
                 add("spare", 1_000, first.replace(day=13), "AMEX DINING CREDIT")
+            if month not in (3, 7):  # Uber Cash comes off an Uber Eats order paid with an Amex card
+                add("spare", -(1_850 + 140 * (month % 5)), first.replace(day=17), "UBER *EATS", "Uber Eats",
+                    "FOOD_AND_DRINK_RESTAURANT")  # fmt: skip
             # The hotel card: bills and travel, toward its free nights for spending.
             add("hotel", -(14_500 + 900 * (month % 4)), first.replace(day=20), "HARBOR MUTUAL INSURANCE", "Harbor Mutual",
                 "GENERAL_SERVICES_INSURANCE")  # fmt: skip
@@ -325,12 +330,14 @@ def main() -> int:
             [(ids[key], product, now) for key, product in CARD_PRODUCTS.items()],
         )
         marks = [
-            (ids[key], benefit, date(today.year, month, 1).isoformat(), now)
+            (ids[key], benefit, date(today.year, month, 1).isoformat(), 1, now)
             for (key, benefit), (step, unmarked) in MARKED.items()
             for month in range(1, 13, step)
             if month + step <= today.month and month not in unmarked  # periods that are over
-        ]
-        conn.executemany("INSERT INTO benefit_marks (account_id, benefit_id, period_start, created_at) VALUES (?, ?, ?, ?)", marks)
+        ] + [(ids[key], benefit, date(today.year, month, 1).isoformat(), used, now) for key, benefit, month, used in SAID if month < today.month]  # fmt: skip
+        conn.executemany(
+            "INSERT INTO benefit_marks (account_id, benefit_id, period_start, used, created_at) VALUES (?, ?, ?, ?, ?)", marks
+        )
     enrich_all(conn)
     print(f"Wrote {len(rows)} made-up transactions to {path}")
     return 0

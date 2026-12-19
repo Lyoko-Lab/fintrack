@@ -326,6 +326,9 @@ def test_the_catalog_is_consistent():
                 assert b.cents is None and b.spend is None, b.id
             elif b.tracking == "statement":
                 assert b.credit is not None and b.cents, b.id
+            if b.any_card or (b.tracking == "manual" and b.merchants):
+                # A credit spent at checkout: money, shown used by a purchase.
+                assert b.tracking == "manual" and b.merchants is not None and b.cents, b.id
 
 
 def test_every_benefit_has_a_chinese_name_and_note():
@@ -438,3 +441,76 @@ def test_the_page_is_dated_by_its_least_recently_checked_card(db: sqlite3.Connec
     assert report(db, TODAY)["as_of"] == "2026-12-19"
     add_account(db, "Platinum Card®", "credit", institution="American Express")
     assert report(db, TODAY)["as_of"] == "2026-11-26"
+
+
+def test_a_credit_spent_at_checkout_counts_as_used_in_a_month_with_a_purchase(db: sqlite3.Connection, platinum: int):
+    gold = add_account(db, "Gold Card", "credit", mask="2002", institution="American Express")
+    reserve = add_account(db, "Sapphire Reserve", "credit", mask="3003", institution="Chase")
+    freedom = add_account(db, "Freedom Flex", "credit", mask="4004", institution="Chase")
+    add_txn(db, gold, -2_350, "2026-10-12", "UBER *EATS", merchant="Uber Eats")  # Uber Cash is spent with any Amex card
+    add_txn(db, platinum, -999, "2026-09-09", "UBER ONE MEMBERSHIP", merchant="Uber One")  # a membership, not a ride
+    add_txn(db, reserve, -1_870, "2026-09-14", "UBER *TRIP", merchant="Uber")  # nor a ride paid with another bank's card
+    add_txn(db, reserve, -1_420, "2026-11-03", "LYFT *RIDE", merchant="Lyft")
+    add_txn(db, freedom, -1_510, "2026-10-21", "LYFT *RIDE", merchant="Lyft")  # the Lyft credit is the Reserve's own
+    enrich_all(db)
+
+    result = report(db, TODAY)
+    for account in (platinum, gold):
+        cash = benefit_of(card_of(result, account), "uber_cash")
+        assert cash["from_purchases"] and cash["any_card"]
+        september, october = cash["periods"][8:10]
+        assert (october["status"], october["seen"]["date"], october["marked"]) == ("used", "2026-10-12", None)
+        assert (september["status"], september["seen"]) == ("missed", None)
+        assert cash["missed_cents"] == 0  # no purchase isn't proof it went unused: a ride it paid in full shows none
+    lyft = benefit_of(card_of(result, reserve), "lyft")
+    assert [p["start"] for p in lyft["periods"] if p["seen"]] == ["2026-11-01"]
+    assert (lyft["current"]["status"], lyft["used_cents"], lyft["any_card"]) == ("used", 1_000, False)
+    assert not any(item["benefit_id"].endswith(".lyft") for item in result["ending"])  # used: nothing to remind of
+    assert any(item["benefit_id"] == f"{PLATINUM}.uber_cash" for item in result["ending"])  # no Uber in November yet
+
+
+def test_the_user_can_say_a_credit_a_purchase_showed_wasnt_used(db: sqlite3.Connection, platinum: int):
+    uber = f"{PLATINUM}.uber_cash"
+    add_txn(db, platinum, -2_200, "2026-10-04", "UBER *TRIP", merchant="Uber")
+    add_txn(db, platinum, -1_900, "2026-11-08", "UBER *EATS", merchant="Uber Eats")
+    enrich_all(db)
+
+    def marks() -> list[tuple[str, int]]:
+        return [tuple(row) for row in db.execute("SELECT period_start, used FROM benefit_marks ORDER BY period_start")]
+
+    mark(db, platinum, uber, date(2026, 10, 1), False)  # the Uber Cash toggle was off, say
+    mark(db, platinum, uber, date(2026, 11, 1), False)
+    result = report(db, TODAY)
+    cash = benefit_of(card_of(result, platinum), "uber_cash")
+    october, november = cash["periods"][9:11]
+    assert (october["status"], october["marked"], october["seen"]["date"]) == ("missed", False, "2026-10-04")
+    assert cash["missed_cents"] == 1_500  # the user said so
+    assert (november["status"], november["used_cents"]) == ("open", 0)
+    assert any(item["benefit_id"] == uber for item in result["ending"])  # still there to use, so reminded of
+
+    # Saying it was used after all takes the mark back: the purchase shows it.
+    mark(db, platinum, uber, date(2026, 10, 1), True)
+    mark(db, platinum, uber, date(2026, 11, 1), True)
+    assert marks() == []
+    assert statuses(benefit_of(card_of(report(db, TODAY), platinum), "uber_cash"))[9:11] == ["used", "used"]
+
+    # Where no purchase shows it, a mark says it was used, and taking that back leaves no mark.
+    mark(db, platinum, uber, date(2026, 9, 1), True)
+    assert marks() == [("2026-09-01", 1)]
+    mark(db, platinum, uber, date(2026, 9, 1), False)
+    assert marks() == []
+
+
+def test_a_credit_spent_at_checkout_isnt_shown_by_a_membership():
+    uber = benefit(PLATINUM, "uber_cash").merchants
+    assert uber and uber.search("UBER *TRIP Uber") and uber.search("UBER *EATS Uber Eats")
+    assert not uber.search("UBER ONE MEMBERSHIP Uber One") and not uber.search("UBER *ONE Uber")
+    lyft = benefit("chase_sapphire_reserve", "lyft").merchants
+    assert lyft and lyft.search("LYFT *RIDE Lyft") and not lyft.search("LYFT PINK MEMBERSHIP Lyft")
+    instacart = benefit("chase_united_explorer", "instacart").merchants
+    assert instacart and instacart.search("INSTACART*SAFEWAY Instacart")
+    assert not instacart.search("INSTACART+ MEMBERSHIP Instacart")
+    # Two credits a month aren't both used by one order, so the order doesn't show them used.
+    assert benefit("chase_united_club", "instacart").merchants is None
+    # DoorDash promos are chosen at checkout, not taken off by themselves.
+    assert benefit("chase_sapphire_reserve", "doordash").merchants is None

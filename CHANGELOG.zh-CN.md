@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- Uber Cash、Sapphire Reserve 的 Lyft 抵扣和 Chase 每月的 Instacart 抵扣不用再手动标记了。它们在结账时自动抵扣，所以当月你任何一张 American Express 卡上有 Uber 行程或 Uber Eats 订单，或者这张卡上有 Lyft 行程、Instacart 订单，就算已用。如果其实没用，可以标记为未用。DoorDash 优惠要在结账时自己选，所以仍需手动标记。
+
 ## 0.6.0 - 2026-12-19
 
 - 权益页认识联名卡了：American Express 的 Hilton Honors、Marriott Bonvoy 和 Delta SkyMiles 联名卡；Chase 的 Marriott Bonvoy、IHG One Rewards、World of Hyatt、United 和 Southwest 联名卡；以及 Bank of America 的 Atmos Rewards Ascent。共 46 种卡，新增的卡在 2026 年 12 月 19 日对照了发卡行官网。

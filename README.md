@@ -125,7 +125,8 @@ The update stops before changing anything if the checkout has uncommitted change
 The Benefits page tracks the statement credits, free nights and spending rewards of American Express, Chase and Bank of America cards, their hotel and airline cards included: for each card, how much of this year's credits you have used, what is left in this period and until when, what expired unused, and how far your spending has come toward a reward. Each benefit says whether it renews by the calendar year or by the card year. The Overview reminds you of the ones ending soon.
 
 - Fintrack recognizes most cards from their names. For one it doesn't, or gets wrong, choose the card at the top of its section.
-- Credits that never reach the statement (Uber Cash, DoorDash and Lyft promos), free nights and certificates, and Freedom Flex's quarterly activation are yours to mark: click **Mark used**, or a period's cell in the row of cells.
+- Uber Cash, the Sapphire Reserve's Lyft credit and a monthly Instacart credit come off at checkout, so a month with a purchase from them counts as used (Uber Cash on any of your Amex cards, the others on the card itself). If one wasn't used, click **Mark not used**, or the month's cell.
+- Other credits that never reach the statement (DoorDash promos, TravelBank cash), free nights and certificates, and Freedom Flex's quarterly activation are yours to mark: click **Mark used**, or a period's cell in the row of cells.
 - A reward for spending counts itself from the card's purchases. If the issuer counted otherwise, click **Mark earned**.
 - Benefits that renew every card year start in the month of the card's annual fee; choose the month at the top of the card's section if Fintrack can't tell.
 - When a statement credit counts toward the wrong benefit, or isn't recognized, say which benefit it is in the list under the card.

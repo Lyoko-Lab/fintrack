@@ -8,7 +8,10 @@ is tracked one of four ways:
              `merchants` finds the purchase a credit pays back, so that a credit posting weeks
              later still counts in the period of the purchase
   manual     it never reaches the statement (Uber Cash, TravelBank cash, DoorDash promos), or it is
-             something to do (activating a quarter's categories), so the user marks it
+             something to do (activating a quarter's categories), so the user marks it. A credit
+             spent at checkout names its `merchants`: it comes off before the card is charged, so a
+             purchase from them in a period shows it used (`any_card`: on any of the issuer's
+             cards, as Uber Cash is spent with any Amex card), and the user marks one that wasn't
   award      a free night, a companion certificate or a promo code the issuer deposits each
              period; the user marks it once it is used
   spend      earned by spending: once the card's purchases in the period reach `spend`, its
@@ -46,7 +49,8 @@ class Benefit:
     cadence: Cadence  # card_year starts on the account anniversary; the others go by the calendar
     tracking: Tracking = "statement"
     credit: re.Pattern[str] | None = None  # how its statement credit reads
-    merchants: re.Pattern[str] | None = None  # how a purchase it pays back reads
+    merchants: re.Pattern[str] | None = None  # how a purchase it pays back reads, or (manual) one it is spent on
+    any_card: bool = False  # manual: spent with any of the issuer's cards, not only this one
     enroll: bool = False  # enroll or activate with the issuer first
     note: str = ""
     month_cents: tuple[tuple[int, int], ...] = ()  # (month, cents): a month with a different amount
@@ -113,6 +117,11 @@ _UBER_CASH = (
     "Added to your Uber account each month once the card is in the Uber app. It doesn't show on the statement, "
     "and it expires at the end of the month."
 )
+# What a credit spent at checkout is spent on: rides and Eats orders, Lyft rides and Instacart
+# orders, but not the memberships billed by the same names.
+_UBER_TRIPS = _re(r"^(?!.*\buber\W*(?:one|pass)\b).*\buber\b")
+_LYFT_RIDES = _re(r"^(?!.*\blyft\W*pink\b).*\blyft\b")
+_INSTACART_ORDERS = _re(r"^(?!.*(?:\binstacart\s*(?:\+|plus\b)|\bmembership\b|\bsubscription\b)).*\binstacart\b")
 _RESY = dict(credit=_re(r"\bresy\b"), merchants=_re(r"\bresy\b"), enroll=True)
 _DISNEY = dict(
     credit=_re(r"\bstreaming\W+credits?\b|" + _credit(r"\bdisney|\bhulu\b|\bespn")),
@@ -156,8 +165,10 @@ _IHG_TRAVELBANK = Benefit(
 
 
 def _instacart(cents: int, credits: str) -> Benefit:
+    # One credit comes off the month's first order on the card; one order doesn't use up several.
     return Benefit(
         "instacart", "Instacart credit", cents, "monthly", "manual", enroll=True,
+        merchants=_INSTACART_ORDERS if cents == 1_000 else None,
         note=f"{credits} a month on Instacart orders of $10 or more, with the Instacart+ membership you activate with "
              "the card by December 31, 2027. It doesn't roll over.",
     )  # fmt: skip
@@ -265,7 +276,7 @@ CATALOG: tuple[CardProduct, ...] = (
                  "YouTube Premium or YouTube TV, billed directly.",
         ),
         Benefit("uber_cash", "Uber Cash", 1_500, "monthly", "manual", month_cents=((12, 3_500),),
-                note="$35 in December. " + _UBER_CASH),
+                merchants=_UBER_TRIPS, any_card=True, note="$35 in December. " + _UBER_CASH),
         Benefit(
             "uber_one", "Uber One credit", 12_000, "annual",
             credit=_re(r"\buber\W*one\b"), merchants=_re(r"\buber\W*one\b"), enroll=True,
@@ -319,7 +330,8 @@ CATALOG: tuple[CardProduct, ...] = (
             credit=_re(_credit(r"\bdunkin")), merchants=_re(r"\bdunkin"), enroll=True,
             note="U.S. Dunkin' shops, including reloading the Dunkin' app.",
         ),
-        Benefit("uber_cash", "Uber Cash", 1_000, "monthly", "manual", note=_UBER_CASH),
+        Benefit("uber_cash", "Uber Cash", 1_000, "monthly", "manual", merchants=_UBER_TRIPS, any_card=True,
+                note=_UBER_CASH),
         unless=_CO_BRANDED, as_of=_FIRST_CHECK,
     ),
     _product("amex_green", "American Express", "Green Card", r"\bgreen\b", _CLEAR, unless=r"\bbusiness\b",
@@ -477,7 +489,7 @@ CATALOG: tuple[CardProduct, ...] = (
             note="In the DoorDash app, with DashPass: a $15 promo and two $10 promos on non-restaurant orders each month "
                  "($5 and two $10 until September 2026).",
         ),
-        Benefit("lyft", "Lyft credit", 1_000, "monthly", "manual", ends=date(2027, 9, 30),
+        Benefit("lyft", "Lyft credit", 1_000, "monthly", "manual", ends=date(2027, 9, 30), merchants=_LYFT_RIDES,
                 note="In the Lyft app, once the card is your payment method there."),
         unless=r"\bbusiness\b",
     ),

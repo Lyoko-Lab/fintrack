@@ -6,6 +6,8 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## Unreleased
 
+- Uber Cash, the Sapphire Reserve's Lyft credit and Chase's monthly Instacart credits no longer need marking by hand. They come off at checkout, so a month with an Uber ride or Eats order on any of your American Express cards, or a Lyft ride or Instacart order on the card, counts as used. If one wasn't used, mark it not used. DoorDash promos are chosen at checkout, so they are still yours to mark.
+
 ## 0.6.0 - 2026-12-19
 
 - The Benefits page knows the co-branded cards: American Express's Hilton Honors, Marriott Bonvoy and Delta SkyMiles cards; Chase's Marriott Bonvoy, IHG One Rewards, World of Hyatt, United and Southwest cards; and Bank of America's Atmos Rewards Ascent. That makes 46 cards, the new ones checked against the issuers' own pages on December 19, 2026.

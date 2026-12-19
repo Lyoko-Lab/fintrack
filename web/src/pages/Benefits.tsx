@@ -162,6 +162,7 @@ function CardPanel({ card, data, actions }: { card: CardBenefits; data: Benefits
               <BenefitRow
                 key={benefit.id}
                 accountId={card.account_id}
+                issuer={card.institution_name}
                 benefit={benefit}
                 today={data.today}
                 soon={ending.has(benefit.id)}
@@ -239,12 +240,14 @@ function CardYearSelect({ card, actions }: { card: CardBenefits; actions: Action
 
 function BenefitRow({
   accountId,
+  issuer,
   benefit,
   today,
   soon,
   actions,
 }: {
   accountId: number;
+  issuer: string | null;
   benefit: CardBenefit;
   today: string;
   soon: boolean;
@@ -252,8 +255,12 @@ function BenefitRow({
 }) {
   const { t } = useI18n();
   const name = benefitName(benefit);
+  // Clicking a period says it the other way round from how it stands: used, or not.
   const toggle = (period: BenefitPeriod) =>
-    actions.mark({ account_id: accountId, benefit_id: benefit.id, period_start: period.start, used: !period.marked });
+    actions.mark({ account_id: accountId, benefit_id: benefit.id, period_start: period.start, used: period.status !== "used" });
+  // Undo takes the user's mark back, so the period goes by its credits and purchases again.
+  const undo = (period: BenefitPeriod) =>
+    actions.mark({ account_id: accountId, benefit_id: benefit.id, period_start: period.start, used: period.seen !== null });
   const current = benefit.current;
   const spend = benefit.tracking === "spend";
   const award = benefit.tracking === "award";
@@ -268,11 +275,13 @@ function BenefitRow({
         ? t.benefits.doneOf(done, total)
         : t.benefits.usedOf(money(benefit.used_cents), money(benefit.value_cents));
   const markLabel = (period: BenefitPeriod) =>
-    period.marked
+    period.marked !== null
       ? t.benefits.unmarkFor(name, periodName(benefit, period))
-      : spend
-        ? t.benefits.markEarnedFor(name, periodName(benefit, period))
-        : t.benefits.markFor(name, periodName(benefit, period));
+      : period.status === "used"
+        ? t.benefits.markUnusedFor(name, periodName(benefit, period))
+        : spend
+          ? t.benefits.markEarnedFor(name, periodName(benefit, period))
+          : t.benefits.markFor(name, periodName(benefit, period));
   return (
     <tr>
       <td className="benefit-name">
@@ -281,10 +290,19 @@ function BenefitRow({
         {(benefit.enroll || benefit.tracking !== "statement") && (
           <span className="tags">
             {benefit.enroll && <span className="tag">{t.benefits.enroll}</span>}
-            {(benefit.tracking === "manual" || award) && (
-              <span className="tag" title={award ? t.benefits.awardHint : t.benefits.manualHint}>
-                {t.benefits.manual}
+            {benefit.from_purchases ? (
+              <span
+                className="tag"
+                title={benefit.any_card && issuer ? t.benefits.fromAnyCardHint(issuer) : t.benefits.fromPurchasesHint}
+              >
+                {t.benefits.fromPurchases}
               </span>
+            ) : (
+              (benefit.tracking === "manual" || award) && (
+                <span className="tag" title={award ? t.benefits.awardHint : t.benefits.manualHint}>
+                  {t.benefits.manual}
+                </span>
+              )
             )}
             {spend && (
               <span className="tag" title={t.benefits.spendHint}>
@@ -315,10 +333,25 @@ function BenefitRow({
         </span>
       </td>
       <td className="row-actions">
-        {/* A period that credits filled, or purchases earned, needs no mark; one still open, or over, can take one. */}
-        {current && (current.marked || current.status !== "used") && (
-          <button type="button" className="text-button" disabled={actions.busy} aria-label={markLabel(current)} onClick={() => toggle(current)}>
-            {current.marked ? t.benefits.unmark : spend ? t.benefits.markEarned : toDo ? t.benefits.markDone : t.benefits.markUsed}
+        {/* A period that credits filled, or purchases earned, needs no mark; one a purchase showed used can be said
+            not to be, and one still open, or over, can be marked. */}
+        {current && (current.marked !== null || current.status !== "used" || current.seen !== null) && (
+          <button
+            type="button"
+            className="text-button"
+            disabled={actions.busy}
+            aria-label={markLabel(current)}
+            onClick={() => (current.marked !== null ? undo(current) : toggle(current))}
+          >
+            {current.marked !== null
+              ? t.benefits.unmark
+              : current.status === "used"
+                ? t.benefits.markUnused
+                : spend
+                  ? t.benefits.markEarned
+                  : toDo
+                    ? t.benefits.markDone
+                    : t.benefits.markUsed}
           </button>
         )}
       </td>
@@ -346,11 +379,21 @@ function PeriodState({ benefit, today, soon }: { benefit: CardBenefit; today: st
           : current.cents === null
             ? t.benefits.done
             : t.benefits.usedState;
-    return (
+    const shown = (
       <span className="period-state used">
         <span aria-hidden="true">✓ </span>
         {state}
       </span>
+    );
+    // A credit spent at checkout names the purchase that shows it used.
+    const seen = current.marked === null ? current.seen : null;
+    return seen ? (
+      <span className="cell-stack">
+        {shown}
+        <small>{t.benefits.seenOn(seen.name ?? "", shortDay(seen.date))}</small>
+      </span>
+    ) : (
+      shown
     );
   }
   if (benefit.tracking === "spend") {
