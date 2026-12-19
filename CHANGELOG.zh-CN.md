@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-20
+
 - Uber Cash、Sapphire Reserve 的 Lyft 抵扣和 Chase 每月的 Instacart 抵扣不用再手动标记了。它们在结账时自动抵扣，所以当月你任何一张 American Express 卡上有 Uber 行程或 Uber Eats 订单，或者这张卡上有 Lyft 行程、Instacart 订单，就算已用。如果其实没用，可以标记为未用。DoorDash 优惠要在结账时自己选，所以仍需手动标记。
 
 ## 0.6.0 - 2026-12-19

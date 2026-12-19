@@ -6,6 +6,8 @@ What changed in each release. Versions follow [semantic versioning](https://semv
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-20
+
 - Uber Cash, the Sapphire Reserve's Lyft credit and Chase's monthly Instacart credits no longer need marking by hand. They come off at checkout, so a month with an Uber ride or Eats order on any of your American Express cards, or a Lyft ride or Instacart order on the card, counts as used. If one wasn't used, mark it not used. DoorDash promos are chosen at checkout, so they are still yours to mark.
 
 ## 0.6.0 - 2026-12-19
