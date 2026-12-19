@@ -90,21 +90,43 @@ def activity(
 _PAYMENT_ORDER = {"overdue": 0, "due": 1, "paid": 2}
 
 
+STATEMENT_TO_DUE_DAYS = 25  # a usual grace period, from a statement to its due date
+
+
+def issued_on(conn: sqlite3.Connection, statement: dict[str, Any]) -> date | None:
+    """When a card's latest statement was issued. Some banks leave the date out, so failing that it
+    is the day before the statement's amount first showed up in the statement history (a sync runs
+    every day), and failing that, a usual grace period before the due date."""
+    if statement["statement_date"]:
+        return date.fromisoformat(statement["statement_date"])
+    history = conn.execute(
+        "SELECT statement_cents, first_seen_at FROM card_statements WHERE account_id = ? ORDER BY id",
+        (statement["account_id"],),
+    ).fetchall()
+    # The reports since the amount last changed; the bank may have moved the due date in between.
+    run = 0
+    while run < len(history) and history[-1 - run]["statement_cents"] == statement["statement_cents"]:
+        run += 1
+    if 0 < run < len(history):  # the amount was seen to arrive, not carried over from before the history began
+        return date.fromisoformat(history[-run]["first_seen_at"][:10]) - timedelta(days=1)
+    if statement["due_date"]:
+        return date.fromisoformat(statement["due_date"]) - timedelta(days=STATEMENT_TO_DUE_DAYS)
+    return None
+
+
 def card_payments(conn: sqlite3.Connection, today: date) -> list[dict[str, Any]]:
     """Each credit card's latest statement and what is still to pay on it, most urgent first.
 
-    Paid so far is what went into the card after the statement was issued: the card payments
-    in the ledger, or the bank's record of its last payment if that is larger (the ledger may
-    have filed a payment elsewhere). `state` is paid, overdue, or due.
+    Paid so far is what went into the card after the statement was issued (see issued_on): its
+    payments, but also refunds and statement credits, which banks take off the statement balance
+    too, so autopay pays less after one. The bank's record of its last payment counts instead if
+    it is larger, as the ledger may lag behind. `state` is paid, overdue, or due.
     """
     rows = conn.execute(
         """
         SELECT a.id AS account_id, a.name AS account_name, a.mask AS account_mask, a.institution_name,
                s.statement_date, s.statement_cents, s.minimum_cents, s.due_date,
-               s.last_payment_cents, s.last_payment_date, s.is_overdue,
-               (SELECT COALESCE(SUM(l.amount_cents), 0) FROM v_ledger l
-                WHERE l.account_id = a.id AND l.flow_type = 'transfer' AND l.amount_cents > 0
-                  AND l.transaction_date > s.statement_date) AS ledger_paid_cents
+               s.last_payment_cents, s.last_payment_date, s.is_overdue
         FROM v_card_statements s
         JOIN v_accounts a ON a.id = s.account_id
         WHERE a.type = 'credit'
@@ -113,9 +135,16 @@ def card_payments(conn: sqlite3.Connection, today: date) -> list[dict[str, Any]]
     payments = []
     for row in rows:
         payment = dict(row)
-        statement_date, last_date = payment["statement_date"], payment["last_payment_date"]
-        bank_paid = (payment["last_payment_cents"] or 0) if statement_date and last_date and last_date > statement_date else 0
-        paid = max(payment.pop("ledger_paid_cents"), bank_paid)
+        issued = issued_on(conn, payment)
+        ledger_paid = 0
+        if issued is not None:
+            ledger_paid = conn.execute(
+                "SELECT COALESCE(SUM(amount_cents), 0) FROM v_ledger WHERE account_id = ? AND amount_cents > 0 AND transaction_date > ?",
+                (payment["account_id"], issued.isoformat()),
+            ).fetchone()[0]
+        last_date = payment["last_payment_date"]
+        bank_paid = (payment["last_payment_cents"] or 0) if issued and last_date and last_date > issued.isoformat() else 0
+        paid = max(ledger_paid, bank_paid)
         owed = payment["statement_cents"]
         due = date.fromisoformat(payment["due_date"]) if payment["due_date"] else None
         if owed is not None and paid >= owed:
@@ -128,6 +157,7 @@ def card_payments(conn: sqlite3.Connection, today: date) -> list[dict[str, Any]]
             {
                 **payment,
                 "is_overdue": None if payment["is_overdue"] is None else bool(payment["is_overdue"]),
+                "issued_on": None if issued is None else issued.isoformat(),  # the bank's date, or the estimate
                 "paid_cents": paid,
                 "remaining_cents": None if owed is None else max(owed - paid, 0),
                 "days_left": None if due is None else (due - today).days,

@@ -141,3 +141,61 @@ def test_card_payments_say_what_is_left_to_pay_most_urgent_first(db: sqlite3.Con
     assert by_name["Paid per bank"]["state"] == "paid"
     unknown_card = by_name["Unknown"]
     assert (unknown_card["state"], unknown_card["remaining_cents"], unknown_card["days_left"]) == ("due", None, None)
+
+
+DEC_19 = date(2026, 12, 19)
+
+
+def report(db: sqlite3.Connection, card: int, *, owed: int, due: str, seen: str, issued: str | None = None,
+           last_payment: tuple[int, str] | None = None) -> None:  # fmt: skip
+    """One report in a card's statement history, as a sync on `seen` would have recorded it."""
+    db.execute(
+        """
+        INSERT INTO card_statements (account_id, statement_date, statement_cents, due_date, last_payment_cents,
+                                     last_payment_date, first_seen_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (card, issued, owed, due, *(last_payment or (None, None)), f"{seen}T06:00:00Z", f"{seen}T06:00:00Z"),
+    )
+
+
+def state_of(db: sqlite3.Connection, card: int) -> tuple[str, int | None]:
+    enrich_all(db)
+    payment = next(p for p in card_payments(db, DEC_19) if p["account_id"] == card)
+    return payment["state"], payment["remaining_cents"]
+
+
+def test_autopay_counts_when_the_bank_leaves_out_the_statement_date(db: sqlite3.Connection):
+    # Bank of America sends no statement date. Autopay paid the $1,000 statement 9 days before
+    # its Dec 15 due date; that date has passed, and the card is paid, not overdue.
+    card = add_account(db, "Customized Cash", "credit", institution="Bank of America")
+    report(db, card, owed=100_000, due="2026-12-15", seen="2026-11-21", last_payment=(100_000, "2026-12-06"))
+    add_txn(db, card, 100_000, "2026-12-06", "PAYMENT - THANK YOU")
+    assert state_of(db, card) == ("paid", 0)
+
+
+def test_the_statement_history_dates_a_statement_after_the_bank_moves_its_due_date(db: sqlite3.Connection):
+    card = add_account(db, "Customized Cash", "credit", institution="Bank of America")
+    report(db, card, owed=80_000, due="2026-11-15", seen="2026-10-21")
+    add_txn(db, card, 80_000, "2026-11-06", "PAYMENT - THANK YOU")  # last month's statement
+    report(db, card, owed=100_000, due="2026-12-15", seen="2026-11-21")  # this one arrives
+    add_txn(db, card, 100_000, "2026-12-06", "PAYMENT - THANK YOU")
+    # Paid, the bank already points at January; 25 days before that would miss the payment.
+    report(db, card, owed=100_000, due="2027-01-15", seen="2026-12-07", last_payment=(100_000, "2026-12-06"))
+    assert state_of(db, card) == ("paid", 0)
+
+
+def test_a_refund_after_the_statement_counts_toward_it(db: sqlite3.Connection):
+    # A $50 refund came off the statement, so autopay paid the $950 that was left.
+    card = add_account(db, "Sapphire Preferred", "credit", institution="Chase")
+    report(db, card, owed=100_000, due="2026-12-15", seen="2026-11-21", issued="2026-11-20")
+    add_txn(db, card, 5_000, "2026-11-25", "AMAZON MKTPL*REFUND", pfc="GENERAL_MERCHANDISE_ONLINE_MARKETPLACES")
+    add_txn(db, card, 95_000, "2026-12-06", "AUTOMATIC PAYMENT - THANK YOU")
+    assert state_of(db, card) == ("paid", 0)
+
+
+def test_money_in_before_the_statement_doesnt_pay_it(db: sqlite3.Connection):
+    card = add_account(db, "Sapphire Preferred", "credit", institution="Chase")
+    report(db, card, owed=100_000, due="2026-12-15", seen="2026-11-21", issued="2026-11-20")
+    add_txn(db, card, 100_000, "2026-11-18", "AUTOMATIC PAYMENT - THANK YOU")  # paid the statement before
+    assert state_of(db, card) == ("overdue", 100_000)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import logging
+import sqlite3
 import sys
 from importlib.metadata import version
 
@@ -105,8 +106,10 @@ def _status(args: argparse.Namespace) -> int:
             """
             SELECT a.type, a.subtype, COUNT(t.id) AS transaction_count,
                    MIN(t.transaction_date) AS first_date, MAX(t.transaction_date) AS last_date,
-                   EXISTS (SELECT 1 FROM v_card_statements s WHERE s.account_id = a.id) AS has_statement
+                   s.account_id IS NOT NULL AS has_statement, s.statement_date IS NOT NULL AS has_issue_date,
+                   s.statement_cents IS NOT NULL AS has_amount, s.due_date IS NOT NULL AS has_due_date
             FROM accounts a
+            LEFT JOIN v_card_statements s ON s.account_id = a.id
             LEFT JOIN transactions t ON t.account_id = a.id AND t.removed_at IS NULL
             WHERE a.item_id = ?
             GROUP BY a.id
@@ -116,11 +119,20 @@ def _status(args: argparse.Namespace) -> int:
         )
         for a in accounts:
             span = f"{a['first_date']} ~ {a['last_date']}" if a["transaction_count"] else "—"
-            # Whether the bank gave a statement, not what is on it.
-            statement = ("  has statement" if a["has_statement"] else "  no statement") if a["type"] == "credit" else ""
-            print(f"    {a['type']}/{a['subtype'] or '-'}  {a['transaction_count']} transactions  {span}{statement}")
+            print(f"    {a['type']}/{a['subtype'] or '-'}  {a['transaction_count']} transactions  {span}{_statement_details(a)}")
     print("\nAccount names, masks, balances and transactions are not shown here; see the web app.")
     return 0
+
+
+def _statement_details(account: sqlite3.Row) -> str:
+    """Whether the bank gave a card statement and which of its details are missing; never what is on it."""
+    if account["type"] != "credit":
+        return ""
+    if not account["has_statement"]:
+        return "  no statement"
+    fields = (("has_issue_date", "issue date"), ("has_amount", "amount"), ("has_due_date", "due date"))
+    missing = [label for flag, label in fields if not account[flag]]
+    return "  has statement" + (f" (missing its {', '.join(missing)})" if missing else "")
 
 
 def _secrets(args: argparse.Namespace) -> int:

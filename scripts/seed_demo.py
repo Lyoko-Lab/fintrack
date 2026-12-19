@@ -49,9 +49,13 @@ CARD_PAYMENT = {
     "Fabrikam Express": "FABRIKAM EXPRESS DES:ACH PMT ID:000000",
 }
 # Statements close at month end and are due on this day of the next month. Cards are paid in
-# full on the due day, except the spare card, which is paid the day after its statement closes.
+# full on the due day, except the spare card, which is paid the day after its statement closes,
+# and the rewards card, whose autopay pays a few days before the due date.
 DUE_DAY = {"rewards": 22, "dining": 15, "travel": 15, "grocery": 15, "online": 5, "spare": 5}
 PAID_EARLY = {"spare"}
+AUTOPAY_DAYS_EARLY = {"rewards": 9}
+# Banks whose statements come without their issue date, as Bank of America's do.
+UNDATED_STATEMENTS = {"Northwind Bank"}
 CREDIT_LIMIT = {"rewards": 1_000_000, "dining": 800_000, "travel": 1_500_000, "grocery": 600_000, "online": 1_200_000, "spare": 300_000}
 # Which card each made-up card is, for its benefits: these banks aren't issuers Fintrack recognizes,
 # so the cards are chosen as a user would on the Benefits page. The grocery card is left unrecognized.
@@ -206,7 +210,7 @@ def generate(today: date, rng: random.Random) -> tuple[list[Row], list[Statement
     last_payment: dict[str, tuple[int, date]] = {}
     for (key, year, month), amount in sorted(owed.items(), key=lambda entry: entry[0][1:]):
         next_month = date(year + month // 12, month % 12 + 1, 1)
-        paid_on = next_month if key in PAID_EARLY else next_month.replace(day=DUE_DAY[key])
+        paid_on = next_month if key in PAID_EARLY else next_month.replace(day=DUE_DAY[key]) - timedelta(days=AUTOPAY_DAYS_EARLY.get(key, 0))
         if amount > 0 and paid_on <= today:
             add("checking", -amount, paid_on, CARD_PAYMENT[institution_of[key]])
             add(key, amount, paid_on, "AUTOMATIC PAYMENT - THANK YOU")
@@ -280,6 +284,7 @@ def main() -> int:
                 "UPDATE accounts SET current_cents = ?, available_cents = ?, limit_cents = ?, balance_as_of = ? WHERE id = ?",
                 (current, current if limit is None else limit - current, limit, today.isoformat(), account_id),
             )
+        bank_of = {key: name for name, accounts in INSTITUTIONS.items() for key, *_ in accounts}
         conn.executemany(
             """
             INSERT INTO card_statements (account_id, statement_date, statement_cents, minimum_cents, due_date,
@@ -287,8 +292,8 @@ def main() -> int:
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             [
-                (ids[key], closed.isoformat(), owed, minimum, due.isoformat(),
-                 last[0] if last else None, last[1].isoformat() if last else None, now)  # fmt: skip
+                (ids[key], None if bank_of[key] in UNDATED_STATEMENTS else closed.isoformat(), owed, minimum,
+                 due.isoformat(), last[0] if last else None, last[1].isoformat() if last else None, now)  # fmt: skip
                 for key, closed, owed, minimum, due, last in statements
             ],
         )
